@@ -130,7 +130,28 @@
             </p>
             <p v-if="账本.当前指令?.必演" class="dj-must">
               <span class="dj-must-k">本幕已确定</span>{{ 账本.当前指令.必演.内容 }}<template v-if="账本.当前指令.必演.镜头外">（镜头外）</template><template v-if="账本.当前指令.必演.既成事实">（按既成事实写）</template>
+              <!-- 2026-11-24 P1b (B4): 只读预览 —— 时机 / 若规避 / 依据。手改控件留 P2。 -->
+              <span class="dj-must-meta">
+                <span class="dj-tag">{{ 必演时机文本 }}</span>
+                <template v-if="必演若规避"><br />若规避：{{ 必演若规避 }}</template>
+                <template v-if="必演依据"><br />依据：{{ 必演依据.来源 }} · {{ 必演依据.锚点 }}</template>
+                <template v-else><br /><em class="dj-warn-text">依据未写（面板标黄：这一手凭什么成立说不清）</em></template>
+              </span>
             </p>
+            <!-- 2026-11-24 P2b E2: 上一轮核验（面板终于能回答"上一轮为什么这样"） -->
+            <div v-if="账本.上一幕核验" class="dj-know">
+              <div class="dj-know-h">上一轮核验（导演怎么判的 / 代码怎么核的）</div>
+              <p class="dj-muted">
+                <span class="dj-tag">{{ 账本.上一幕核验.已执行 ? '已执行' : '未执行' }}</span>
+                <template v-if="账本.上一幕核验.被改变"><span class="dj-tag warn">被改变</span></template>
+                <template v-if="账本.上一幕核验.核验来源">来源={{ 账本.上一幕核验.核验来源 }}</template>
+                <template v-if="账本.上一幕核验.顶回冲突"> · 顶回「{{ 账本.上一幕核验.顶回冲突 }}」</template>
+              </p>
+              <p v-if="账本.上一幕核验.说明" class="dj-muted">说明：{{ 截断核验文本(账本.上一幕核验.说明) }}</p>
+              <p v-if="账本.上一幕核验.被阻止证据" class="dj-muted dj-warn-text">
+                被阻止证据：「{{ 截断核验文本(账本.上一幕核验.被阻止证据) }}」
+              </p>
+            </div>
             <!-- 反全知: 导演自己过关的三问(他知道吗/证据/怎么办)。代码不判断对错, 只把它摊开给你看 -->
             <div v-if="(账本.当前指令?.知情核对 ?? []).length" class="dj-know">
               <div class="dj-know-h">知情核对（导演自查：这件事他知道吗）</div>
@@ -356,7 +377,10 @@
               <span class="dj-metric"><b>{{ 张力文本(终值.张力峰) }}/{{ 张力文本(终值.张力谷) }}</b>张力峰/谷<em>起伏 {{ 终值.起伏次数 }} 次</em></span>
               <span class="dj-metric"><b>{{ 终值.冲突推进数 }}</b>冲突推进<em>{{ 终值.明细.已结算章数 }} 章记账</em></span>
               <span class="dj-metric"><b>{{ 终值.受挫次数 }}</b>受挫次数</span>
-              <span class="dj-metric"><b>{{ 百分比(终值.指令执行率) }}</b>指令执行率<em>{{ 终值.明细.核验总 }} 次核验</em></span>
+              <!-- 2026-11-24 P4-C: 执行率**降格为计数板** —— 删百分比。
+                   理由：分母只算「施压核验」、漏写是罕见事件 → "永远 100%" 是**数学形状**，不是 bug。
+                   显示百分比会让人以为"这指标在衡量质量"，实际它衡量的是一个几乎不会失败的东西。 -->
+              <span class="dj-metric"><b>{{ 执行率计数(终值.明细) }}</b>核验<em>施压 {{ 终值.明细.核验总 }}<template v-if="终值.明细.核验未执行"> · 漏写 {{ 终值.明细.核验未执行 }}</template><template v-if="终值.明细.核验世界事实总"> · 世界事实 {{ 终值.明细.核验世界事实兑现 }}/{{ 终值.明细.核验世界事实总 }}</template><template v-if="终值.明细.核验矛盾轮"> · 矛盾 {{ 终值.明细.核验矛盾轮 }}</template></em></span>
             </div>
           </div>
           <p class="dj-hint">修笔：直接改下面的状态就会保存（删掉中间楼层后，用来手动纠正）。</p>
@@ -612,7 +636,10 @@
               <span class="dj-metric"><b>{{ 张力文本(指标.张力峰) }}/{{ 张力文本(指标.张力谷) }}</b>张力峰/谷<em>本章起伏 {{ 章起伏 }}</em></span>
               <span class="dj-metric"><b>{{ 指标.冲突推进数 }}</b>冲突推进<em>已结算 {{ 指标.明细.已结算章数 }} 章</em></span>
               <span class="dj-metric"><b>{{ 指标.受挫次数 }}</b>受挫次数</span>
-              <span class="dj-metric"><b>{{ 百分比(指标.指令执行率) }}</b>指令执行率<em>{{ 指标.明细.核验总 }} 次核验</em></span>
+              <!-- 2026-11-24 P2b E4: 文案必须跟形状一起改 —— `核验总` 现在**只含"将发生"的施压核验**，
+                   不再含 `已为真`/`命运`（那两类天然兑现，单列成"世界事实"）。不改就是骗人。 -->
+              <!-- 2026-11-24 P4-C: 执行率降格为计数板（删百分比，理由见上面终值那块） -->
+              <span class="dj-metric"><b>{{ 执行率计数(指标.明细) }}</b>核验<em>施压 {{ 指标.明细.核验总 }}<template v-if="指标.明细.核验未执行"> · 漏写 {{ 指标.明细.核验未执行 }}</template><template v-if="指标.明细.核验世界事实总"> · 世界事实 {{ 指标.明细.核验世界事实兑现 }}/{{ 指标.明细.核验世界事实总 }}</template><template v-if="指标.明细.核验矛盾轮"> · 矛盾 {{ 指标.明细.核验矛盾轮 }}</template></em></span>
             </div>
             <div class="dj-spark">
               <i v-for="(v, i) in 指标.张力波形" :key="i" :style="{ height: Math.max(3, Math.round(v * 2.4)) + 'px' }" :title="`张力 ${v}/10`"></i>
@@ -993,6 +1020,7 @@
 import { 应显示更新弹条 } from '../共用/更新弹条判定';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { 本章进度文本, 世界时间天数 } from './提醒';
+import { 截断核验文本 } from './可观测摘要';
 import { 取根变量, 层序, 悬浮球直径, 弹窗变量, 弹窗兜底配色, 取弹窗配色 } from './主题';
 import { useSettingsStore, 立即保存设置 } from './settings';
 import { useHost } from './host';
@@ -1404,6 +1432,27 @@ const 平静刚结束 = computed(() => 平静前指令作废(账本.value));
 const 指令预览 = computed(() => 台上.value.文本);
 /** 代码调整上面板(批次二): 本轮代码规则触发记录 —— 只读 指令.代码调整, 不新增任何行为 */
 const 代码调整 = computed(() => 账本.value.当前指令?.代码调整 ?? []);
+/**
+ * 2026-11-24 P1b (B4)：本幕页的**只读**必演预览（时机 / 若规避 / 依据）。
+ *
+ * 全部是派生计算，**不写任何东西** —— 手改控件留 P2（那需要动 `指令补丁` 与草稿三处同步）。
+ * 时机按"显式值优先、否则按既成事实派生"，与 `规范化必演` 同一口径 ——
+ * 面板显示和注入文本必须说的是同一件事，否则用户看到的是另一套。
+ */
+const 必演时机文本 = computed(() => {
+  const 必演 = 账本.value.当前指令?.必演;
+  if (!必演 || 必演 === '无') return '';
+  const 时机 = 必演.时机 ?? (必演.既成事实 ? '已为真' : '将发生');
+  return 必演.命运 ? '命运' : 时机;
+});
+const 必演若规避 = computed(() => {
+  const 必演 = 账本.value.当前指令?.必演;
+  return 必演 && 必演 !== '无' ? String(必演.若规避 ?? '').trim() : '';
+});
+const 必演依据 = computed(() => {
+  const 必演 = 账本.value.当前指令?.必演;
+  return 必演 && 必演 !== '无' ? (必演.依据 ?? null) : null;
+});
 // E 配置化: 接管轮数来自设置(默认 4, 见 schema.ts 的 SettingsSchema)
 const 接管轮数 = computed(() => 设置.value.导演.接管轮数);
 
@@ -1448,6 +1497,22 @@ function 时间文本(t: number): string {
 }
 function 百分比(v: number): string {
   return v < 0 ? '样本不足' : `${Math.round(v * 100)}%`;
+}
+/**
+ * 2026-11-24 P4-C：**执行率降格为计数板** —— 不再出百分比。
+ *
+ * 为什么要删百分比：分母只算「施压核验」（P2b 分列后），而漏写是罕见事件，
+ * 所以 `1 - 未执行/总` **几乎恒为 1** —— 真机 62 层没变过。
+ * 那个"永远 100%"不是 bug，是**数学形状**：一个几乎不会失败的量，用百分比显示
+ * 只会让人以为它在衡量质量，实际它什么也没衡量。
+ *
+ * 改成计数板后，用户看到的是**发生了什么**（施压几次、漏写几次、世界事实几成、矛盾几轮），
+ * 而不是一个恒定的比率。**能看见的数不需要被压成一个比值。**
+ */
+function 执行率计数(明细: { 核验总: number; 核验未执行: number }): string {
+  const 总 = Number(明细?.核验总) || 0;
+  const 漏 = Number(明细?.核验未执行) || 0;
+  return 总 > 0 ? `${总 - 漏}/${总}` : '—';
 }
 /** 张力峰/谷: -1 = 本章还没观测到(不用 0 冒充) */
 function 张力文本(v: number): string {

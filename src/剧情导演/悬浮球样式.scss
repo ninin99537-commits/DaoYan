@@ -82,6 +82,10 @@ svg.dj-mark {
 .dj-pips i.on { background: var(--dj-seal); }
 .dj-must { margin: var(--dj-s2) 0; padding: var(--dj-s1) var(--dj-s2); border-left: 2px solid var(--dj-seal); background: var(--dj-raise); color: var(--dj-ink-strong); }
 .dj-must-k { margin-right: var(--dj-s2); color: var(--dj-seal); font-size: 11px; font-weight: 600; letter-spacing: 0.6px; }
+/* 2026-11-24 P1b (B4): 必演的只读元信息（时机 / 若规避 / 依据）。行高比正文紧一档，靠上边线跟正文分开。 */
+.dj-must-meta { display: block; margin-top: var(--dj-s1); padding-top: var(--dj-s1); border-top: 1px dashed var(--dj-line); font-size: 11.5px; line-height: 1.6; color: var(--dj-ink-dim); }
+.dj-must-meta .dj-tag { margin-right: var(--dj-s1); }
+.dj-warn-text { color: var(--dj-gold); font-style: normal; }
 /* 「改这一层」: 编辑区收在导演台底部, 一条虚线把"只读的台面"和"能改的表单"分开 */
 .dj-desk-edit { margin-top: var(--dj-s2); }
 .dj-desk-form { margin-top: var(--dj-s2); padding-top: var(--dj-s2); border-top: 1px dashed var(--dj-line); }
