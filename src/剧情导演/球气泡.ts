@@ -1,11 +1,8 @@
-// 剧情导演 · 悬浮球的信息气泡（规格 §1.3-15）：**挂在父页面 DOM**，与 `toast.ts` 同机制。
+// 剧情导演 · 悬浮球的信息气泡：**挂在父页面 DOM**，与 `toast.ts` 同机制。
 //
-// 为什么不能画在球自己的 iframe 里：那个 iframe 只有 **40×40**（= 悬浮球直径），
-// 而且 `共用/面板机制.ts` 的 `applyFrame()` 还会用 clip-path 把它裁成"球 ∪ 面板"的并集 ——
-// 气泡画在球里必被裁掉；要装下气泡就得放大 iframe，那会动**尺寸契约**（规格 §1.4-18 明令不变）。
-// 于是：复用 toast.ts 已经建立的锚点标记（`#dj-toast-anchor`，球移动时由 `setToastAnchor` 更新），
-// 在父页面里画一个小气泡贴在球旁边 —— **不改几何、不改 40×40、零外部依赖**。
-import { 悬浮球直径 } from './主题';
+// 悬浮球自己的 iframe 只有 40×40 且会被 clip-path 裁成"球 ∪ 面板"的并集，
+// 因此气泡挂在父文档中，紧贴真实球心（含被收纳插件搬走后的位置）弹出。
+import { 悬浮球直径, 弹窗兜底配色, 弹窗变量, 深色 } from './主题';
 
 const 气泡ID = 'dj-orb-tip';
 const 与球间距 = 10;
@@ -14,15 +11,13 @@ function 父文档(): Document | null {
   try {
     return window.parent !== window ? window.parent.document : null;
   } catch {
-    return null; // 跨域拿不到就安静放弃：气泡只是锦上添花, 不该影响球本身
+    return null;
   }
 }
 
 /**
- * 取球心（父页面视口坐标）。**优先用调用方传进来的实时球心**（`面板机制` 的 anchorX/anchorY）：
- * 那才是"球现在在哪"的权威值，拖动后立刻生效、resize 后也是新值。
- * 只在没传时才退回去读 toast 锚点，最后才退回右下角 —— 缺陷 1 的根因就是**只依赖那个锚点**，
- * 而它属于 toast 系统、只在弹 toast 时才更新，球没被拖动过时一直是空的（实测 display:none / 0×0）。
+ * 取球心（父页面视口坐标）。优先用调用方传进来的实时球心（`面板机制` 的贴球锚点），
+ * 没传时退回 toast 锚点，最后退回右下角。
  */
 function 锚点坐标(doc: Document, 实时球心?: { x: number; y: number }): { x: number; y: number } {
   if (实时球心 && Number.isFinite(实时球心.x) && Number.isFinite(实时球心.y) && 实时球心.x > 0 && 实时球心.y > 0) return 实时球心;
@@ -46,53 +41,83 @@ function 确保气泡(doc: Document): HTMLElement {
       'position:fixed',
       'left:0',
       'top:0',
-      'max-width:220px',
-      'padding:6px 9px',
-      'border-radius:2px',
-      'border:1px solid var(--dj-toast-border,#3c3c42)',
-      'background:var(--dj-toast-bg,#202024)',
-      'color:var(--dj-toast-text,#e9e8e6)',
-      'font:11px/1.5 "Segoe UI","Microsoft YaHei",sans-serif',
-      'box-shadow:0 8px 20px rgba(0,0,0,.45)',
+      'max-width:264px',
+      'padding:9px 12px',
+      'border-radius:10px',
+      `border:1px solid var(${弹窗变量.border},${弹窗兜底配色.border})`,
+      `background:var(${弹窗变量.bg},${弹窗兜底配色.bg})`,
+      `color:var(${弹窗变量.text},${弹窗兜底配色.text})`,
+      `font:12px/1.55 ${深色.body}`,
+      'box-shadow:0 10px 26px rgba(0,0,0,.24)',
       'pointer-events:none',
       'opacity:0',
-      'transition:opacity .12s ease',
+      'transform:translateY(2px)',
+      'transition:opacity .15s ease,transform .15s ease',
       'z-index:2147482998',
       'white-space:pre-wrap',
       'word-break:break-word',
+      'font-variant-numeric:tabular-nums',
     ].join(';');
     doc.body.appendChild(气泡);
   }
   return 气泡;
 }
 
-/** 把父页面那份弹窗主题色搬到气泡上（toast.ts 的 setToastColors 写在 stack 上, 这里拷一份） */
+/** 把父页面那份弹窗主题色搬到气泡上（暗/亮主题自动跟随面板） */
 function 同步主题色(doc: Document, 气泡: HTMLElement): void {
   const 栈 = doc.getElementById('dj-toast-stack') as HTMLElement | null;
   if (!栈) return;
-  for (const 名 of ['--dj-toast-bg', '--dj-toast-border', '--dj-toast-text', '--dj-toast-accent']) {
-    气泡.style.setProperty(名, 栈.style.getPropertyValue(名));
+  for (const 名 of [弹窗变量.bg, 弹窗变量.border, 弹窗变量.text, 弹窗变量.accent]) {
+    const 值 = 栈.style.getPropertyValue(名);
+    if (值) 气泡.style.setProperty(名, 值);
   }
 }
 
-/** 贴球显示。文本里用 `\n` 分行（气泡第一行会被加粗，当作"当前态"）。`球心` 由面板机制传入（实时） */
+/** 贴球显示。首句高亮（用「：」或换行拆出状态头），辅助信息降柔和。 */
 export function 显示气泡(文本: string, 球心?: { x: number; y: number }): void {
   const doc = 父文档();
   if (!doc) return;
   const 气泡 = 确保气泡(doc);
   同步主题色(doc, 气泡);
-  const [首行, ...其余] = String(文本 ?? '').split('\n');
-  const 标题 = doc.createElement('b');
-  标题.style.cssText = 'display:block;font-weight:600;margin-bottom:1px;';
-  标题.textContent = 首行 ?? '';
-  气泡.replaceChildren(标题, doc.createTextNode(其余.join('\n')));
+
+  const 原文 = String(文本 ?? '').trim();
+  let 头 = 原文;
+  let 细 = '';
+  const 换行位 = 原文.indexOf('\n');
+  if (换行位 >= 0) {
+    头 = 原文.slice(0, 换行位);
+    细 = 原文.slice(换行位 + 1);
+  } else {
+    const 冒号位 = 原文.indexOf('：');
+    if (冒号位 > 0) {
+      头 = 原文.slice(0, 冒号位);
+      细 = 原文.slice(冒号位 + 1);
+    }
+  }
+
+  const 标题行 = doc.createElement('div');
+  标题行.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:3px;font-weight:600;font-size:12px;';
+  const 点 = doc.createElement('span');
+  点.style.cssText = `width:6px;height:6px;border-radius:50%;background:var(${弹窗变量.accent},${弹窗兜底配色.accent});flex:none;`;
+  const 标题字 = doc.createElement('span');
+  标题字.textContent = 头;
+  标题行.append(点, 标题字);
+
+  const 节点们: Node[] = [标题行];
+  if (细) {
+    const 说明 = doc.createElement('div');
+    说明.style.cssText = 'opacity:.82;font-size:11.5px;line-height:1.55;';
+    说明.textContent = 细;
+    节点们.push(说明);
+  }
+  气泡.replaceChildren(...节点们);
 
   const win = doc.defaultView;
   const { x, y } = 锚点坐标(doc, 球心);
   const 球左 = x - 悬浮球直径 / 2;
   const 球右 = x + 悬浮球直径 / 2;
-  const 宽 = 气泡.offsetWidth || 180;
-  const 高 = 气泡.offsetHeight || 40;
+  const 宽 = 气泡.offsetWidth || 210;
+  const 高 = 气泡.offsetHeight || 48;
   let left = 球左 - 与球间距 - 宽;
   if (left < 8) left = 球右 + 与球间距;
   left = Math.min(Math.max(left, 8), Math.max(8, (win?.innerWidth ?? 1080) - 宽 - 8));
@@ -100,11 +125,15 @@ export function 显示气泡(文本: string, 球心?: { x: number; y: number }):
   气泡.style.left = `${Math.round(left)}px`;
   气泡.style.top = `${Math.round(top)}px`;
   气泡.style.opacity = '1';
+  气泡.style.transform = 'translateY(0)';
 }
 
 export function 藏气泡(): void {
   const doc = 父文档();
   if (!doc) return;
   const 气泡 = doc.getElementById(气泡ID);
-  if (气泡) (气泡 as HTMLElement).style.opacity = '0';
+  if (气泡) {
+    (气泡 as HTMLElement).style.opacity = '0';
+    (气泡 as HTMLElement).style.transform = 'translateY(2px)';
+  }
 }

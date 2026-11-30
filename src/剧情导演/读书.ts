@@ -9,8 +9,25 @@ import { useHost } from './host';
 import { 取EJS模板环境, 组装求值上下文, 收集表格名, 求值条目文本, type 求值环境 } from '../共用/条目求值';
 // 排除名单的判定与日志措辞: 与彼方/烟火同一份(共用/世界书排除.ts)
 import { 命中排除, 条目标签, 排除说明 } from '../共用/世界书排除';
+import { 是索引条目, 是纪要条目, 是包裹条目, 纪要标题前缀 } from './记忆检索';
 
 const SELF_EXCLUDE_MARKS = ['【剧情导演】编剧备忘', '[剧情导演 · 编剧备忘]'];
+
+/**
+ * 2026-11-30 消除 ACU 记忆双重注入：
+ * 导演已通过 `记忆读取.ts` 的两级通道（蓝灯索引 + 按 AM 直读绿灯纪要）把记忆放进【记忆证据】。
+ * 若世界书激活层不再挡住这三类 ACU 纪要条目（索引 / 纪要-N / 纪要-包裹-上下），
+ * 它们会在【世界书/设定】里整套再灌一遍（真机单轮多出 ~9k 字，AM0001 重复 15 次）。
+ * 注意：只挡纪要系列，不挡 ReadableDataTable / 重要物品表 / 地点表等其他 ACU 设定表。
+ */
+function 是ACU纪要相关(entry: any): boolean {
+  if (是索引条目(entry) || 是纪要条目(entry)) return true;
+  if (是包裹条目(entry)) {
+    const names = [entry?.name, entry?.comment].map(x => String(x ?? '').trim()).filter(Boolean);
+    return names.some(name => name.startsWith(纪要标题前缀));
+  }
+  return false;
+}
 
 function 导演求值环境(): 求值环境 {
   return {
@@ -48,6 +65,8 @@ export async function getActiveWorldbookText(scanText: string, options: Worldboo
   const isExcluded = (entry: any) => Boolean(entry && (entry?.extra?.daoyan === true || 命中排除(entry, excludes)));
   /** 被排除名单挡掉的条目(静默排除是排查黑洞: 挡没挡住要能看见) */
   const 排除挡掉: string[] = [];
+  /** 被两级记忆通道接管、避免双重注入而跳过的 ACU 纪要/索引条数 */
+  let 跳过ACU纪要数 = 0;
   const names: string[] = [];
   try {
     const charWorldbooks = useHost().worldbook.boundNames();
@@ -90,6 +109,10 @@ export async function getActiveWorldbookText(scanText: string, options: Worldboo
       for (const entry of activated) {
         if (!entry || entry.disable || !entry.content)
           continue;
+        if (是ACU纪要相关(entry)) {
+          跳过ACU纪要数 += 1;
+          continue;
+        }
         if (isExcluded(entry)) {
           排除挡掉.push(条目标签(entry));
           continue;
@@ -98,6 +121,8 @@ export async function getActiveWorldbookText(scanText: string, options: Worldboo
       }
     }
   }
+  if (跳过ACU纪要数 > 0)
+    console.info(`[剧情导演] 世界书激活层已跳过 ${跳过ACU纪要数} 条 ACU 纪要/索引条目（改由两级记忆通道读取，避免双重注入）`);
   if (排除挡掉.length > 0)
     console.info(`[剧情导演] ${排除说明(排除挡掉)}`);
   const ctx = await 组装求值上下文(scanText, 收集表格名(activatedAll.map(entry => entry.content)), 环境);

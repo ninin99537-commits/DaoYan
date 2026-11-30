@@ -59,6 +59,13 @@ const TOP_KEY_ALIASES: Record<string, string> = {
   arcs: '弧线',
   arc: '弧线',
   character_arcs: '弧线',
+  角色弧线: '弧线',
+  人物弧线: '弧线',
+  命运册: '角色命运',
+  势位: '势位与威望',
+  威望: '势位与威望',
+  名望: '势位与威望',
+  势位威望: '势位与威望',
   next_act: '下一幕',
   next: '下一幕',
   next_beat: '下一幕',
@@ -209,19 +216,140 @@ function 括号诊断(text: string): string {
   return `诊断: '{' ${左} / '}' ${右} / '"' ${引号}${判}`;
 }
 
-function parseModelResponse(content: string): any {
-  let text = content.trim();
-  const fence = text.match(/^```(?:json|yaml)?\s*([\s\S]*?)\s*```$/);
-  if (fence) text = fence[1].trim();
-  // 上游注入的工具调用信封(emit_complete_response_<nonce>{content:…}): 剥掉它, text 才是原本的载荷
-  text = 去信封(text);
-  const candidates = sliceBalancedCandidates(text);
-  if (candidates.length === 0) {
-    throw Error(
-      `AI 没有返回 JSON 对象(只输出了文字/推理内容, 或大括号不配平被截断)。\n原始内容(共 ${content.length} 字): ${content.slice(0, 300)}${content.length > 300 ? '……' : ''}\n${括号诊断(content)}`,
-    );
+/**
+ * 局部抢救 ①：修复 JSON 键名偶发漏写右双引号的笔误（真机实测：`,"主角死亡:false,` → `,"主角死亡":false,`）。
+ * 仅在标准解析失败且全文双引号为奇数时触发，避免误改合法字符串内部文本。
+ */
+function repairMissingKeyClosingQuote(text: string): string {
+  const 键 = /([{,]\s*"[^"\r\n:{}[\]]{1,40}):(\s*(?:true|false|null|-?\d+(?:\.\d+)?|["[{]))/g;
+  return text.replace(键, '$1":$2');
+}
+
+/**
+ * 局部抢救 ②：修复数组对象内部偶发多打的 `}`（真机实测：`角色命运:[{...,"状态证据":[{...}]},"位置":"..."]`）。
+ * 用括号栈精确判定：只有当某一个 `}` 弹栈后直接落入数组 `[` 且紧跟 `,"键":` 时，才丢弃该多余 `}`
+ * （合法 JSON 数组里不可能直接出现 `"键":值`，因此零误伤嵌套对象的正常 `]},"兄弟键":`）。
+ */
+function repairStrayCloseBraceInArray(text: string): string {
+  const stack: ('{' | '[')[] = [];
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  const 键头 = /^\s*,\s*"[^"\r\n:{}[\]]{1,40}"\s*:/;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '{' || ch === '[') {
+      stack.push(ch);
+      out += ch;
+      continue;
+    }
+    if (ch === ']') {
+      if (stack[stack.length - 1] === '[') stack.pop();
+      out += ch;
+      continue;
+    }
+    if (ch === '}') {
+      if (stack.length >= 2 && stack[stack.length - 1] === '{' && stack[stack.length - 2] === '[') {
+        if (键头.test(text.slice(i + 1))) {
+          // 跳过多余的 `}`，保持当前数组元素对象打开
+          continue;
+        }
+      }
+      if (stack[stack.length - 1] === '{') stack.pop();
+      out += ch;
+      continue;
+    }
+    out += ch;
   }
+  return out;
+}
+
+/**
+ * 局部抢救 ③：修复 `知情核对` 对象里偶发漏写 `"知道吗":` 键名的笔误
+ * （真机实测：`{"角色":"杜甫","这件事":"...","不知道","证据":"..."}` → 补回 `"知道吗":`）。
+ * 仅在当前栈顶为 `{`（对象内部，非数组）、前一个非空白字符是 `,`/`{`、且该字符串后紧跟 `,`/`}`（无 `:`）时触发。
+ */
+function repairMissingKnowKeyInObject(text: string): string {
+  const stack: ('{' | '[')[] = [];
+  let out = '';
+  let lastNonWs = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1;
+      let esc = false;
+      while (end < text.length) {
+        const c = text[end];
+        if (esc) esc = false;
+        else if (c === '\\') esc = true;
+        else if (c === '"') break;
+        end++;
+      }
+      if (end >= text.length) {
+        out += text.slice(i);
+        break;
+      }
+      const token = text.slice(i, end + 1);
+      const val = text.slice(i + 1, end);
+      if (
+        stack[stack.length - 1] === '{' &&
+        (lastNonWs === ',' || lastNonWs === '{') &&
+        (val === '知道' || val === '不知道' || val === '不确定')
+      ) {
+        const rest = text.slice(end + 1);
+        if (/^\s*[,}]/.test(rest)) {
+          out += `"知道吗":${token}`;
+          lastNonWs = '"';
+          i = end;
+          continue;
+        }
+      }
+      out += token;
+      lastNonWs = '"';
+      i = end;
+      continue;
+    }
+    if (ch === '{' || ch === '[') stack.push(ch);
+    else if (ch === '}' && stack[stack.length - 1] === '{') stack.pop();
+    else if (ch === ']' && stack[stack.length - 1] === '[') stack.pop();
+    if (!/\s/.test(ch)) lastNonWs = ch;
+    out += ch;
+  }
+  return out;
+}
+
+function repairStructuralSlips(text: string): string {
+  let fixed = text;
+  const 引号数 = (fixed.match(/"/g) ?? []).length;
+  if (引号数 % 2 === 1) fixed = repairMissingKeyClosingQuote(fixed);
+  const 左 = (fixed.match(/\{/g) ?? []).length;
+  const 右 = (fixed.match(/\}/g) ?? []).length;
+  if (右 > 左) fixed = repairStrayCloseBraceInArray(fixed);
+  fixed = repairMissingKnowKeyInObject(fixed);
+  return fixed;
+}
+
+function tryParseCandidates(candidates: string[]): {
+  director: any;
+  hasDirector: boolean;
+  fallback: any;
+  hasFallback: boolean;
+  lastError: unknown;
+} {
   let fallback: any = null;
+  let hasFallback = false;
   let lastError: unknown = null;
   for (const candidate of candidates) {
     const stripped = stripThinkingFields(candidate);
@@ -242,12 +370,51 @@ function parseModelResponse(content: string): any {
           continue;
         }
         const normalized = normalizeKeyAliases(parsed);
-        if (looksLikeDirectorPayload(normalized)) return normalized;
-        if (fallback === null) fallback = normalized;
+        if (looksLikeDirectorPayload(normalized)) {
+          return { director: normalized, hasDirector: true, fallback: null, hasFallback: false, lastError: null };
+        }
+        if (!hasFallback) {
+          fallback = normalized;
+          hasFallback = true;
+        }
       }
     }
   }
-  if (fallback !== null) return fallback;
+  return { director: null, hasDirector: false, fallback, hasFallback, lastError };
+}
+
+function parseModelResponse(content: string): any {
+  let text = content.trim();
+  const fence = text.match(/^```(?:json|yaml)?\s*([\s\S]*?)\s*```$/);
+  if (fence) text = fence[1].trim();
+  // 上游注入的工具调用信封(emit_complete_response_<nonce>{content:…}): 剥掉它, text 才是原本的载荷
+  text = 去信封(text);
+  const candidates = sliceBalancedCandidates(text);
+  let lastError: unknown = null;
+  let firstFallback: { value: any } | null = null;
+  if (candidates.length > 0) {
+    const first = tryParseCandidates(candidates);
+    if (first.hasDirector) return first.director;
+    if (first.hasFallback) firstFallback = { value: first.fallback };
+    lastError = first.lastError;
+  }
+  // 标准路径未拿到完整导演载荷（全失败，或因多余 `}` 被截断成内部子对象）→ 触发局部结构抢救
+  const repaired = repairStructuralSlips(text);
+  if (repaired !== text) {
+    const repairedCandidates = sliceBalancedCandidates(repaired);
+    if (repairedCandidates.length > 0) {
+      const second = tryParseCandidates(repairedCandidates);
+      if (second.hasDirector) return second.director;
+      if (!firstFallback && second.hasFallback) firstFallback = { value: second.fallback };
+      lastError = second.lastError ?? lastError;
+    }
+  }
+  if (firstFallback) return firstFallback.value;
+  if (candidates.length === 0) {
+    throw Error(
+      `AI 没有返回 JSON 对象(只输出了文字/推理内容, 或大括号不配平被截断)。\n原始内容(共 ${content.length} 字): ${content.slice(0, 300)}${content.length > 300 ? '……' : ''}\n${括号诊断(content)}`,
+    );
+  }
   throw Error(
     `AI 返回的 JSON 不完整或格式错误(已自动重试, 多次失败请调大「最大输出Token」或检查模型)。解析错误: ${lastError instanceof Error ? lastError.message : String(lastError)}\n原始内容(共 ${content.length} 字): ${content.slice(0, 400)}${content.length > 400 ? '……' : ''}`,
     { cause: lastError },

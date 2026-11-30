@@ -1,6 +1,6 @@
 <template>
-  <div class="dj-root" ref="rootEl" :style="根变量">
-    <!-- 悬浮球: 仅作唤起器(可拖动/位置记忆) -->
+  <div class="dj-root" ref="rootEl" :data-theme="theme" :style="根变量">
+    <!-- 悬浮球: 仅作唤起器(可拖动/位置记忆; 40×40 圆形兼容酒馆悬浮球收纳插件) -->
     <div
       class="dj-orb"
       :class="{ open: panelOpen }"
@@ -20,48 +20,70 @@
       @click="onOrbClick"
     >
       <span class="dj-orb-ring" aria-hidden="true"></span>
-      <!-- 第二轮方案 5.3: 张力弧(环长 = 张力/10) —— 不打开面板也看得出节奏; 与球标/环同一 grid 叠层 -->
+      <!-- 张力弧(环长 = 张力/10) —— 不打开面板也看得出节奏; 与球标/环同一 grid 叠层 -->
       <svg class="dj-orb-arc" viewBox="0 0 40 40" aria-hidden="true">
         <circle cx="20" cy="20" r="17.5" pathLength="100" :stroke-dasharray="`${张力弧} 100`" />
       </svg>
-      <!-- 本幕有确定事件/兑现目标时亮一个朱红点(右上角, grid 对齐, 不新增 absolute) -->
+      <!-- 本幕有确定事件/兑现目标时亮一个片场红点(右上角, grid 对齐) -->
       <span v-if="有必演" class="dj-orb-dot" aria-hidden="true"></span>
       <span class="dj-orb-glyph" aria-hidden="true">
-        <!-- 球标 = 场次刻度（自绘 SVG：单色 currentColor + 描边 1.6px + 宽取球的 47%）。
+        <!-- 球标 = 场记刻度（自绘 SVG：单色 currentColor + 描边 1.6px + 宽取球的 47%）。
              球标只承担身份、不承担状态 —— 五态里形态不变，变的只有环/色/动效；
              「编排中」三根刻度依次亮起，prefers-reduced-motion 下静止。 -->
         <svg class="dj-mark" viewBox="0 0 24 24">
-          <path class="dj-tk dj-tk1" d="M7 9.4v9.2" />
-          <path class="dj-tk dj-tk2" d="M12 5.4v13.2" />
-          <path class="dj-tk dj-tk3" d="M17 11v7.6" />
-          <path class="dj-tk-base" d="M4.6 19.2h14.8" opacity="0.38" />
+          <path class="dj-tk-base" d="M4.5 7.5h15" />
+          <path class="dj-tk dj-tk1" d="M7.5 11.2v6.6" />
+          <path class="dj-tk dj-tk2" d="M12 9.2v8.6" />
+          <path class="dj-tk dj-tk3" d="M16.5 12.6v5.2" />
+          <path class="dj-tk-base" d="M4.5 19.6h15" />
         </svg>
       </span>
     </div>
 
     <!-- 面板(iframe 打开时扩到"球∪面板"联合矩形, clip-path 裁成并集) -->
-    <div v-if="panelOpen" class="dj-panel" ref="panelRef" :style="panelStyleRef">
+    <div v-if="panelOpen" class="dj-panel" :class="{ 'is-wide': isWide, 'is-narrow': isNarrow, 'is-closing': 收起中 }" ref="panelRef" :style="panelStyleRef">
+      <!-- 场记节拍标尺：剧场暗房的签名微结构，编排中扫光 -->
+      <div class="dj-slate-bar" :class="{ 'is-busy': 更新中 }" aria-hidden="true"></div>
       <header class="dj-head" ref="headerEl" @pointerdown="onPanelPointerDown">
-        <span class="dj-title">剧情导演</span>
-        <span class="dj-sub">{{ 副标题 }}</span>
-        <button class="dj-x" @click="closePanel" title="关闭" aria-label="关闭面板">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
-        </button>
+        <span class="dj-head-mark" :class="`is-${状态条.级别}`" aria-hidden="true">
+          <svg class="i" viewBox="0 0 24 24">
+            <path d="M4.5 7.5h15M7.5 11.2v6.6M12 9.2v8.6M16.5 12.6v5.2M4.5 19.6h15" />
+          </svg>
+        </span>
+        <div class="dj-head-info">
+          <span class="dj-title">剧情导演</span>
+          <span class="dj-sub">{{ 副标题 }}</span>
+        </div>
+        <div class="dj-head-ops">
+          <button
+            v-if="!isNarrow"
+            class="dj-x"
+            @click="切换大面板"
+            :title="isWide ? '切换为紧凑小窗' : '切换为宽敞大面板'"
+            :aria-label="isWide ? '切换为紧凑小窗' : '切换为宽敞大面板'"
+          >
+            <svg v-if="isWide" class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7" /></svg>
+            <svg v-else class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg>
+          </button>
+          <button class="dj-x dj-theme" @click="切主题" :title="theme === 'dark' ? '切到白天' : '切到深色'" :aria-label="theme === 'dark' ? '切到白天' : '切到深色'">
+            <svg v-if="theme === 'dark'" class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19" /></svg>
+            <svg v-else class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></svg>
+          </button>
+          <button class="dj-x" @click="closePanel" title="关闭" aria-label="关闭面板">
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+          </button>
+        </div>
       </header>
 
-      <nav class="dj-tabs">
+      <nav class="dj-tabs" aria-label="功能分区">
         <button v-for="页 in 页列表" :key="页" :class="{ on: 当前页 === 页 }" :aria-current="当前页 === 页 ? 'page' : undefined" @click="当前页 = 页">{{ 页 }}</button>
-        <button class="dj-theme" @click="切主题" :title="theme === 'dark' ? '切到白天' : '切到深色'" :aria-label="theme === 'dark' ? '切到白天' : '切到深色'">
-          <svg v-if="theme === 'dark'" class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19" /></svg>
-          <svg v-else class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></svg>
-        </button>
       </nav>
 
       <main class="dj-body">
         <!-- 本幕 -->
-        <section v-if="当前页 === '本幕'" class="dj-sec">
-          <!-- I 引擎可观测状态条: 优先级高于冷启动提示(故障不得再被冷启动伪装 —— R0 的教训) -->
-          <div class="dj-card dj-status" :class="`dj-status-${状态条.级别}`">
+        <section v-if="当前页 === '本幕'" class="dj-sec dj-sec-stage">
+          <!-- I 引擎可观测状态条: 优先级高于冷启动提示 -->
+          <div class="dj-card dj-status dj-span-all" :class="`dj-status-${状态条.级别}`">
             <div class="dj-status-h">
               <b>{{ 状态条.标题 }}</b>
               <button v-if="离线.自动暂停" class="dj-mini" @click="恢复自动接管">恢复自动接管</button>
@@ -82,7 +104,7 @@
             </div>
           </div>
 
-          <div v-if="死亡待决" class="dj-card dj-death">
+          <div v-if="死亡待决" class="dj-card dj-death dj-span-all">
             <div class="dj-card-h">主角死亡 · 当场抉择</div>
             <p class="dj-hint">未抉择前暂停注入新指令。</p>
             <div v-if="!待确认剧终" class="dj-actions">
@@ -163,6 +185,43 @@
                  P0.5 之后「硬约束」才是代码对演员下的裁定（硬性要求降级成演法建议），
                  面板只显示后者 = 可观测性回退：真正在管这一场的那句话看不见。 -->
             <p v-if="(账本.当前指令?.硬约束 ?? []).length || 账本.当前指令?.硬性要求" class="dj-p">{{ 首行((账本.当前指令?.硬约束 ?? [])[0] ?? 账本.当前指令?.硬性要求 ?? '') }}</p>
+            <!-- 本章契约（P7 换轨后真正生效的编排载体：预计场数 / 波形 / 章调 / 义务清单与编辑） -->
+            <div v-if="账本.章回?.契约" class="dj-know">
+              <div class="dj-know-h">
+                本章契约
+                <span class="dj-tag">{{ 账本.章回.契约.波形 || '蓄势' }}</span>
+                <span class="dj-muted">预计 {{ 账本.章回.契约.预计场数 }} 场<template v-if="账本.章回.契约.章调"> · 章调：{{ 账本.章回.契约.章调 }}</template></span>
+              </div>
+              <p v-for="义 in 账本.章回.契约.义务 || []" :key="义.目标引用" class="dj-muted">
+                <span class="dj-tag" :class="{ warn: 义.状态 === '已撤下' }">{{ 义务实时状态(义) }}</span>
+                <b>{{ 义.目标引用 }}</b>
+                <span>（{{ 义.维度 }} · 窗 {{ 义.窗口?.最早层 ?? '?' }}~{{ 义.窗口?.最晚层 ?? '?' }}<template v-if="义.落空章数"> · 落空 {{ 义.落空章数 }}/2 章</template>）</span>
+                <button v-if="义.状态 !== '已撤下' && 义务实时状态(义) !== '已达成'" class="dj-mini" @click="撤下契约义务(义.目标引用)">撤下</button>
+                <button v-else-if="义.状态 === '已撤下'" class="dj-mini" @click="恢复契约义务(义.目标引用)">恢复</button>
+              </p>
+              <p v-if="!(账本.章回.契约.义务 || []).length" class="dj-muted">本章契约还没有义务。</p>
+              <div class="dj-desk-edit">
+                <button class="dj-mini" :aria-expanded="展开集.includes('改契约')" @click="切展开('改契约')">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l10-10-4-4L4 16v4Z" /><path d="M13.5 6.5l4 4" /></svg>
+                  {{ 展开集.includes('改契约') ? '收起契约编辑' : '改本章契约' }}
+                </button>
+              </div>
+              <div v-if="展开集.includes('改契约')" class="dj-desk-form">
+                <div class="dj-inline">
+                  <label class="dj-field inline">预计场数<input v-model.number="契约草稿.预计场数" type="number" min="1" max="40" /></label>
+                  <label class="dj-field">章调<input v-model="契约草稿.章调" class="dj-input" placeholder="如：冬夜压城、表面平静暗流涌动" /></label>
+                </div>
+                <div class="dj-inline">
+                  <input v-model="契约草稿.新增引用" class="dj-input" placeholder="新增义务：伏笔#5 / 冲突:名 / 角色:ID / 两难:名" @keyup.enter="新增契约义务" />
+                  <button class="dj-btn" @click="新增契约义务">新增义务</button>
+                </div>
+                <div class="dj-inline">
+                  <button class="dj-btn" @click="保存契约草稿">保存章调与场数</button>
+                  <button class="dj-mini" @click="重置契约草稿">还原</button>
+                </div>
+                <p class="dj-hint">契约是当前生效的编排载体，改完会立即重新注入给正文 AI。</p>
+              </div>
+            </div>
             <!-- 中点(2026-11-12): 这一章的转折锚点 —— 摆出来, 才看得出"半程有没有翻面" -->
             <p v-if="账本.章回?.中点?.内容" class="dj-muted">
               <span class="dj-tag">{{ 账本.章回.中点.过了 ? '中点·已兑现' : '中点·未兑现' }}</span>
@@ -177,9 +236,8 @@
             <div class="dj-beats">
               <span v-for="(b, i) in (账本.张力?.最近节拍 ?? [])" :key="i" class="dj-beat">{{ b }}</span>
             </div>
-            <!-- 手改这一层(2026-11-08 用户要求): 台上这些字段全是引擎产物, 以前只能看。
-                 只开三个**真正影响演出**的口子(节拍 / 本幕已确定 / 硬性要求), 改完立刻重注给正文 AI。 -->
-            <template v-if="账本.当前指令">
+            <!-- 手改这一层(2026-11-08): 仅在老链（无章契约或全书收官）时显示，避免改到不生效的旧字段 -->
+            <template v-if="账本.当前指令 && (!账本.章回?.契约 || 收官请求)">
               <div class="dj-desk-edit">
                 <button class="dj-mini" :aria-expanded="展开集.includes('改这一层')" @click="切展开('改这一层')">
                   <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l10-10-4-4L4 16v4Z" /><path d="M13.5 6.5l4 4" /></svg>
@@ -244,13 +302,17 @@
                 <li v-for="(项, i) in 代码调整" :key="i">{{ 项 }}</li>
               </ul>
             </div>
-            <div v-if="待确认危险 !== '清空' && 待确认危险 !== '清理世界书'" class="dj-actions">
-              <button class="dj-btn" :disabled="!账本.当前指令 || 状态条.级别 === 'calm'" :title="状态条.级别 === 'calm' ? '平静模式不下令，没有可跳过的指令（跳过会让那条命运必演被丢掉）' : '这一幕不按导演指令演（不调用接口）'" @click="跳过本幕"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>跳过本幕</button>
-              <button v-if="更新中" class="dj-btn danger" title="中断本次编排, 不会写入任何数据" @click="updatingStore.cancel()">中断编排</button>
-              <button v-else class="dj-btn" title="这一层已经推过就撤掉重排，没推过就直接编排（会调用一次接口）" @click="手动推进">重新推进</button>
-              <button class="dj-btn danger" :disabled="更新中" :title="更新中 ? '编排中不能清空，先中断编排' : '删掉这个聊天的全部导演记录'" @click="待确认危险 = '清空'">清空账本</button>
-              <!-- 手动清理: 历届版本在世界书里留下的导演条目(【导演】角色状态 / 【导演指令 …) 一键删干净 -->
-              <button class="dj-btn danger" title="删除世界书里所有导演条目(含旧版本命名), 不影响你自己的条目" @click="待确认危险 = '清理世界书'">清理世界书条目</button>
+            <div v-if="待确认危险 !== '清空' && 待确认危险 !== '清理世界书'" class="dj-actions dj-actions-split">
+              <div class="dj-actions-main">
+                <button v-if="更新中" class="dj-btn danger" title="中断本次编排, 不会写入任何数据" @click="updatingStore.cancel()">中断编排</button>
+                <button v-else class="dj-btn dj-btn-primary" title="这一层已经推过就撤掉重排，没推过就直接编排（会调用一次接口）" @click="手动推进">重新推进</button>
+                <button class="dj-btn" :disabled="!账本.当前指令 || 状态条.级别 === 'calm'" :title="状态条.级别 === 'calm' ? '平静模式不下令，没有可跳过的指令（跳过会让那条命运必演被丢掉）' : '这一幕不按导演指令演（不调用接口）'" @click="跳过本幕"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>跳过本幕</button>
+              </div>
+              <div class="dj-actions-danger">
+                <button class="dj-btn danger" :disabled="更新中" :title="更新中 ? '编排中不能清空，先中断编排' : '删掉这个聊天的全部导演记录'" @click="待确认危险 = '清空'">清空账本</button>
+                <!-- 手动清理: 历届版本在世界书里留下的导演条目(【导演】角色状态 / 【导演指令 …) 一键删干净 -->
+                <button class="dj-btn danger" title="删除世界书里所有导演条目(含旧版本命名), 不影响你自己的条目" @click="待确认危险 = '清理世界书'">清理世界书条目</button>
+              </div>
             </div>
             <!-- 二次确认: 两个都不可撤销 -->
             <div v-else class="dj-confirm">
@@ -348,6 +410,14 @@
                 </template>
                 <p v-else class="dj-muted">{{ t.真相 }}（{{ t.修订原因[t.修订原因.length - 1] || '已废弃' }}）</p>
               </div>
+              <template v-if="(账本.书纲.软肋与执念 || []).length">
+                <div class="dj-card-h" style="margin-top: 10px">软肋与执念<span class="k">· 生活幕养厚，两难与背叛瞄准它们</span></div>
+                <p class="dj-p">{{ (账本.书纲.软肋与执念 || []).join('；') }}</p>
+              </template>
+              <template v-if="账本.书纲.宿命镜像?.谁">
+                <div class="dj-card-h" style="margin-top: 10px">宿命镜像<span class="k">· 主角“若不守底线会变成的人”</span></div>
+                <p class="dj-p"><b>{{ 账本.书纲.宿命镜像.谁 }}</b>｜相似起点：{{ 账本.书纲.宿命镜像.相似起点 || '—' }}｜相反抉择：{{ 账本.书纲.宿命镜像.相反抉择 || '—' }}</p>
+              </template>
               <template v-if="账本.书纲.人物暗线.length">
                 <div class="dj-card-h" style="margin-top: 10px">人物暗线</div>
                 <div v-for="r in 账本.书纲.人物暗线" :key="r.角色ID" class="dj-row">
@@ -368,9 +438,9 @@
           </div>
         </section>
 
-        <section v-else-if="当前页 === '账本'" class="dj-sec">
+        <section v-else-if="当前页 === '账本'" class="dj-sec dj-sec-ledger">
           <!-- 全书结算(规格 B3): 只在剧终后出现; 数字**只读 落幕那一刻的快照(指标.终值)**, 不在这里重算 -->
-          <div v-if="剧终 && 终值" class="dj-card dj-final">
+          <div v-if="剧终 && 终值" class="dj-card dj-final dj-span-all">
             <div class="dj-card-h">全书结算（定格在落幕那一刻）</div>
             <div class="dj-metrics">
               <span class="dj-metric"><b :class="{ 'dj-bad': 终值.伏笔回收率异常 }">{{ 回收率文本of(终值) }}</b>伏笔回收率<em>已了结 {{ 终值.明细.累计了结 }}/{{ 终值.明细.累计埋设 }}</em></span>
@@ -383,7 +453,7 @@
               <span class="dj-metric"><b>{{ 执行率计数(终值.明细) }}</b>核验<em>施压 {{ 终值.明细.核验总 }}<template v-if="终值.明细.核验未执行"> · 漏写 {{ 终值.明细.核验未执行 }}</template><template v-if="终值.明细.核验世界事实总"> · 世界事实 {{ 终值.明细.核验世界事实兑现 }}/{{ 终值.明细.核验世界事实总 }}</template><template v-if="终值.明细.核验矛盾轮"> · 矛盾 {{ 终值.明细.核验矛盾轮 }}</template></em></span>
             </div>
           </div>
-          <p class="dj-hint">修笔：直接改下面的状态就会保存（删掉中间楼层后，用来手动纠正）。</p>
+          <p class="dj-hint dj-span-all">修笔：直接改下面的状态就会保存（删掉中间楼层后，用来手动纠正）。</p>
           <div class="dj-card">
             <div class="dj-card-h">章回</div>
             <template v-if="账本.章回">
@@ -459,9 +529,9 @@
                   <template v-if="伏笔折叠中(s)"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></template>
                   <template v-else><path d="M3 3l18 18" /><path d="M10.6 5.2A10.9 10.9 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1" /><path d="M6.3 6.4A17.4 17.4 0 0 0 2 12s3.6 7 10 7a10.6 10.6 0 0 0 4-.8" /></template>
                 </svg>{{ 伏笔折叠中(s) ? 折叠文案('伏笔') : s.内容 }}</p>
-              <!-- 阶段 A 证据链: 公开线头 / 幕后真相 / AM 证据 / 兑现条件 —— 导演私密, 只在这里 -->
+              <!-- 阶段 A 证据链: 公开线头不受剧透折叠；幕后真相 / 兑现条件 / 候选兑现 属于私密真相，随防剧透一起折叠（Defect #3） -->
               <p v-if="s.公开线头" class="dj-muted">公开线头：{{ s.公开线头 }}</p>
-              <p v-if="s.幕后真相" class="dj-muted">幕后真相：{{ s.幕后真相 }}<template v-if="(s.真相修订原因 || []).length">（修订：{{ (s.真相修订原因 || []).join('；') }}）</template></p>
+              <p v-if="s.幕后真相 && !伏笔折叠中(s)" class="dj-muted">幕后真相：{{ s.幕后真相 }}<template v-if="(s.真相修订原因 || []).length">（修订：{{ (s.真相修订原因 || []).join('；') }}）</template></p>
               <p v-if="(s.埋设证据 || []).length || (s.中间回响 || []).length || (s.兑现证据 || []).length" class="dj-muted">
                 证据：
                 <template v-if="(s.埋设证据 || []).length">
@@ -474,8 +544,8 @@
                   ｜兑现 {{ 证据行(s.兑现证据, 证据展开中(s.编号, '兑现')) }}<button v-if="(s.兑现证据 || []).length > 3" class="dj-mini dj-ev-more" @click="切换证据展开(s.编号, '兑现')">{{ 证据展开中(s.编号, '兑现') ? '收起' : `展开 ${(s.兑现证据 || []).length} 条` }}</button>
                 </template>
               </p>
-              <p v-if="(s.兑现条件 || []).length" class="dj-muted">兑现条件：{{ (s.兑现条件 || []).join('；') }}</p>
-              <p v-if="(s.候选兑现 || []).length" class="dj-muted">候选兑现：{{ (s.候选兑现 || []).join('；') }}</p>
+              <p v-if="(s.兑现条件 || []).length && !伏笔折叠中(s)" class="dj-muted">兑现条件：{{ (s.兑现条件 || []).join('；') }}</p>
+              <p v-if="(s.候选兑现 || []).length && !伏笔折叠中(s)" class="dj-muted">候选兑现：{{ (s.候选兑现 || []).join('；') }}</p>
             </div>
             <p v-if="!(账本.伏笔 || []).length" class="dj-empty">还没有伏笔。导演会在第 {{ 设置.导演.接管轮数 }} 轮开始埋。</p>
             <p v-if="(账本.历史档案?.伏笔 || []).length" class="dj-muted">已归档 {{ 账本.历史档案.伏笔.length }} 条（已引爆/已消亡，保留完整证据链；不占活跃工作集）</p>
@@ -519,7 +589,31 @@
             <div class="dj-card-h">角色弧线</div>
             <div v-for="a in 账本.弧线" :key="a.角色" class="dj-row">
               <b>{{ a.角色 }}</b>
-              <input class="dj-input dj-input-sm" :value="a.阶段" @change="改弧线阶段(a.角色, ($event.target as HTMLInputElement).value)" />
+              <div class="dj-ctl-dd">
+                <button
+                  class="dj-select dj-ctl-dd-btn"
+                  aria-haspopup="listbox"
+                  :aria-expanded="打开的下拉 === '弧' + a.角色"
+                  @click="切下拉('弧' + a.角色)"
+                  @keydown.esc="打开的下拉 = ''"
+                >
+                  <span class="dj-ctl-val">{{ a.阶段 }}</span><span class="dj-ctl-caret" aria-hidden="true"></span>
+                </button>
+                <ul v-if="打开的下拉 === '弧' + a.角色" class="dj-ctl-list" role="listbox" aria-label="角色弧线阶段">
+                  <li
+                    v-for="st in 弧线阶段列表"
+                    :key="st"
+                    role="option"
+                    tabindex="0"
+                    :aria-selected="st === a.阶段"
+                    @click="选下拉(() => 改弧线阶段(a.角色, st))"
+                    @keydown.enter.prevent="选下拉(() => 改弧线阶段(a.角色, st))"
+                    @keydown.space.prevent="选下拉(() => 改弧线阶段(a.角色, st))"
+                    @keydown.down.prevent="移到相邻项($event, 1)"
+                    @keydown.up.prevent="移到相邻项($event, -1)"
+                  >{{ st }}</li>
+                </ul>
+              </div>
               <p class="dj-p">缺口：{{ a.缺口 || '—' }}｜契机：{{ a.下一步契机 || '—' }}</p>
             </div>
             <p v-if="!(账本.弧线 || []).length" class="dj-empty">还没有角色弧线。</p>
@@ -532,6 +626,7 @@
             <div v-for="m in 账本.角色命运 || []" :key="m.角色ID" class="dj-row dj-fate" :class="命运状态类(m.状态)">
               <b>{{ m.角色ID }}</b>
               <span class="dj-tag dj-fate-st">{{ m.状态 }}</span>
+              <span v-if="m.登场场数" class="dj-muted">登场 {{ m.登场场数 }} 场</span>
               <span v-if="m.位置" class="dj-muted">{{ m.位置 }}</span>
               <button
                 class="dj-mini dj-protect"
@@ -548,9 +643,331 @@
                 <template v-if="(m.承诺与债务 || []).length">｜债务：{{ (m.承诺与债务 || []).join('；') }}</template>
                 <template v-if="(m.未竟计划 || []).length">｜未竟计划：{{ (m.未竟计划 || []).join('；') }}</template>
               </p>
+              <!-- 立场裂缝（受防剧透伏笔控制：未倒戈/未化解前默认折叠，点开临时揭示；支持自绘下拉改阶段或删除） -->
+              <div v-if="m.立场裂缝" class="dj-muted">
+                <div class="dj-inline">
+                  <span class="dj-tag warn">立场裂缝</span>
+                  <div class="dj-ctl-dd">
+                    <button
+                      class="dj-select dj-ctl-dd-btn"
+                      aria-haspopup="listbox"
+                      :aria-expanded="打开的下拉 === '裂' + m.角色ID"
+                      @click="切下拉('裂' + m.角色ID)"
+                      @keydown.esc="打开的下拉 = ''"
+                    >
+                      <span class="dj-ctl-val">{{ m.立场裂缝.阶段 }}</span><span class="dj-ctl-caret" aria-hidden="true"></span>
+                    </button>
+                    <ul v-if="打开的下拉 === '裂' + m.角色ID" class="dj-ctl-list" role="listbox" aria-label="立场裂缝阶段">
+                      <li
+                        v-for="st in 裂缝阶段列表"
+                        :key="st"
+                        role="option"
+                        tabindex="0"
+                        :aria-selected="st === m.立场裂缝.阶段"
+                        @click="选下拉(() => 改立场裂缝(m.角色ID, st))"
+                        @keydown.enter.prevent="选下拉(() => 改立场裂缝(m.角色ID, st))"
+                        @keydown.space.prevent="选下拉(() => 改立场裂缝(m.角色ID, st))"
+                        @keydown.down.prevent="移到相邻项($event, 1)"
+                        @keydown.up.prevent="移到相邻项($event, -1)"
+                      >{{ st }}</li>
+                    </ul>
+                  </div>
+                  <button class="dj-mini" title="删除这条立场裂缝" @click="改立场裂缝(m.角色ID, null)">删</button>
+                </div>
+                <p
+                  class="dj-p dj-fold"
+                  :class="{ 'dj-folded': 裂缝可点(m.立场裂缝.阶段) }"
+                  :role="裂缝可点(m.立场裂缝.阶段) ? 'button' : undefined"
+                  :tabindex="裂缝可点(m.立场裂缝.阶段) ? 0 : undefined"
+                  :title="裂缝可点(m.立场裂缝.阶段) ? 揭开提示(裂缝折叠中(m.角色ID, m.立场裂缝.阶段)) : undefined"
+                  @click="裂缝可点(m.立场裂缝.阶段) && 点开(裂缝键(m.角色ID))"
+                  @keydown.enter.prevent="裂缝可点(m.立场裂缝.阶段) && 点开(裂缝键(m.角色ID))"
+                  @keydown.space.prevent="裂缝可点(m.立场裂缝.阶段) && 点开(裂缝键(m.角色ID))"
+                >
+                  <template v-if="裂缝折叠中(m.角色ID, m.立场裂缝.阶段)">{{ 折叠文案('裂缝') }}</template>
+                  <template v-else>表面：{{ m.立场裂缝.表面立场 || '—' }}｜掣肘：{{ m.立场裂缝.暗中掣肘 || '—' }}｜倒戈条件：{{ m.立场裂缝.倒戈条件 || '—' }}</template>
+                </p>
+              </div>
               <p v-for="r in m.当前关系 || []" :key="r.对方ID" class="dj-muted">与 {{ r.对方ID }}：{{ r.关系 }}<template v-if="r.未解矛盾">（矛盾未解：{{ r.未解矛盾 }}）</template></p>
             </div>
             <p v-if="!(账本.角色命运 || []).length" class="dj-empty">还没有人物记录。有人受伤、离开或死亡时会记在这里。</p>
+          </div>
+
+          <!-- 两难困境（身不由己，2026-11-30，支持改状态或删除） -->
+          <div class="dj-card">
+            <div class="dj-card-h">两难困境<span class="k">· 身不由己的二选一</span></div>
+            <div v-for="d in 账本.两难困境 || []" :key="d.名" class="dj-row">
+              <b>{{ d.名 }}</b>
+              <div class="dj-ctl-dd">
+                <button
+                  class="dj-select dj-ctl-dd-btn"
+                  aria-haspopup="listbox"
+                  :aria-expanded="打开的下拉 === '难' + d.名"
+                  @click="切下拉('难' + d.名)"
+                  @keydown.esc="打开的下拉 = ''"
+                >
+                  <span class="dj-ctl-val">{{ d.状态 }}</span><span class="dj-ctl-caret" aria-hidden="true"></span>
+                </button>
+                <ul v-if="打开的下拉 === '难' + d.名" class="dj-ctl-list" role="listbox" aria-label="两难状态">
+                  <li
+                    v-for="st in 两难状态列表"
+                    :key="st"
+                    role="option"
+                    tabindex="0"
+                    :aria-selected="st === d.状态"
+                    @click="选下拉(() => 改两难状态(d.名, st))"
+                    @keydown.enter.prevent="选下拉(() => 改两难状态(d.名, st))"
+                    @keydown.space.prevent="选下拉(() => 改两难状态(d.名, st))"
+                    @keydown.down.prevent="移到相邻项($event, 1)"
+                    @keydown.up.prevent="移到相邻项($event, -1)"
+                  >{{ st }}</li>
+                </ul>
+              </div>
+              <button class="dj-mini" @click="改两难状态(d.名, null)">删</button>
+              <span v-if="d.当事人" class="dj-muted">当事人：{{ d.当事人 }}</span>
+              <div
+                class="dj-fold"
+                :class="{ 'dj-folded': 两难可点(d.状态) }"
+                :role="两难可点(d.状态) ? 'button' : undefined"
+                :tabindex="两难可点(d.状态) ? 0 : undefined"
+                :title="两难可点(d.状态) ? 揭开提示(两难折叠中(d.名, d.状态)) : undefined"
+                @click="两难可点(d.状态) && 点开(两难键(d.名))"
+                @keydown.enter.prevent="两难可点(d.状态) && 点开(两难键(d.名))"
+                @keydown.space.prevent="两难可点(d.状态) && 点开(两难键(d.名))"
+              >
+                <p v-if="两难折叠中(d.名, d.状态)" class="dj-p">{{ 折叠文案('两难') }}</p>
+                <template v-else>
+                  <p class="dj-p">逼迫：{{ d.逼迫来源 || '—' }}</p>
+                  <p class="dj-muted">A：{{ d.选项A || '—' }} ｜ B：{{ d.选项B || '—' }}</p>
+                </template>
+              </div>
+              <p v-if="d.结果" class="dj-muted">结果：{{ d.结果 }}</p>
+            </div>
+            <p v-if="!(账本.两难困境 || []).length" class="dj-empty">还没有两难困境。出现鱼与熊掌不可兼得的抉择时会记在这里。</p>
+          </div>
+
+          <!-- 硬倒计时（明钟/暗钟，暗钟受防剧透折叠） -->
+          <div class="dj-card">
+            <div class="dj-card-h">硬倒计时<span class="k">· 明钟进备忘，暗钟默认防剧透折叠</span></div>
+            <div v-for="t in 账本.倒计时 || []" :key="t.名" class="dj-row">
+              <b>{{ t.名 }}</b>
+              <span class="dj-tag" :class="{ warn: t.可见性 === '暗钟' }">{{ t.可见性 }}</span>
+              <div class="dj-ctl-dd">
+                <button
+                  class="dj-select dj-ctl-dd-btn"
+                  aria-haspopup="listbox"
+                  :aria-expanded="打开的下拉 === '钟' + t.名"
+                  @click="切下拉('钟' + t.名)"
+                  @keydown.esc="打开的下拉 = ''"
+                >
+                  <span class="dj-ctl-val">{{ t.状态 }}</span><span class="dj-ctl-caret" aria-hidden="true"></span>
+                </button>
+                <ul v-if="打开的下拉 === '钟' + t.名" class="dj-ctl-list" role="listbox" aria-label="倒计时状态">
+                  <li
+                    v-for="st in 倒计时状态列表"
+                    :key="st"
+                    role="option"
+                    tabindex="0"
+                    :aria-selected="st === t.状态"
+                    @click="选下拉(() => 改倒计时状态(t.名, st))"
+                    @keydown.enter.prevent="选下拉(() => 改倒计时状态(t.名, st))"
+                    @keydown.space.prevent="选下拉(() => 改倒计时状态(t.名, st))"
+                    @keydown.down.prevent="移到相邻项($event, 1)"
+                    @keydown.up.prevent="移到相邻项($event, -1)"
+                  >{{ st }}</li>
+                </ul>
+              </div>
+              <button class="dj-mini" @click="改倒计时状态(t.名, null)">删</button>
+              <p
+                class="dj-p dj-fold"
+                :class="{ 'dj-folded': 暗钟可点(t.可见性, t.状态) }"
+                :role="暗钟可点(t.可见性, t.状态) ? 'button' : undefined"
+                :tabindex="暗钟可点(t.可见性, t.状态) ? 0 : undefined"
+                :title="暗钟可点(t.可见性, t.状态) ? 揭开提示(暗钟折叠中(t.名, t.可见性, t.状态)) : undefined"
+                @click="暗钟可点(t.可见性, t.状态) && 点开(暗钟键(t.名))"
+                @keydown.enter.prevent="暗钟可点(t.可见性, t.状态) && 点开(暗钟键(t.名))"
+                @keydown.space.prevent="暗钟可点(t.可见性, t.状态) && 点开(暗钟键(t.名))"
+              >
+                <template v-if="暗钟折叠中(t.名, t.可见性, t.状态)">{{ 折叠文案('暗钟') }}</template>
+                <template v-else>{{ 倒计时剩余文案(t.截止天, t.状态) }}｜归零后果：{{ t.归零后果 }}</template>
+              </p>
+            </div>
+            <p v-if="!(账本.倒计时 || []).length" class="dj-empty">还没有硬倒计时。出现明确时间死线时会由代码按世界天数精确倒数。</p>
+          </div>
+
+          <!-- 认知错位 / 因果债 / 隐秘暴露 -->
+          <div class="dj-card">
+            <div class="dj-card-h">误解 · 因果债 · 秘密暴露<span class="k">· 内生张力三账</span></div>
+            <template v-if="(账本.认知错位 || []).length">
+              <p class="dj-muted"><b>认知错位</b></p>
+              <div v-for="c in 账本.认知错位 || []" :key="c.谁 + '::' + c.事项" class="dj-row">
+                <b>{{ c.谁 }} · {{ c.事项 }}</b>
+                <div class="dj-ctl-dd">
+                  <button class="dj-select dj-ctl-dd-btn" aria-haspopup="listbox" :aria-expanded="打开的下拉 === '错' + c.谁 + c.事项" @click="切下拉('错' + c.谁 + c.事项)" @keydown.esc="打开的下拉 = ''">
+                    <span class="dj-ctl-val">{{ c.状态 }}</span><span class="dj-ctl-caret" aria-hidden="true"></span>
+                  </button>
+                  <ul v-if="打开的下拉 === '错' + c.谁 + c.事项" class="dj-ctl-list" role="listbox" aria-label="认知错位状态">
+                    <li v-for="st in 错位状态列表" :key="st" role="option" tabindex="0" :aria-selected="st === c.状态"
+                      @click="选下拉(() => 改认知错位状态(c.谁, c.事项, st))"
+                      @keydown.enter.prevent="选下拉(() => 改认知错位状态(c.谁, c.事项, st))"
+                      @keydown.space.prevent="选下拉(() => 改认知错位状态(c.谁, c.事项, st))"
+                      @keydown.down.prevent="移到相邻项($event, 1)"
+                      @keydown.up.prevent="移到相邻项($event, -1)"
+                    >{{ st }}</li>
+                  </ul>
+                </div>
+                <button class="dj-mini" @click="改认知错位状态(c.谁, c.事项, null)">删</button>
+                <p class="dj-p">误信：{{ c.误信内容 }}（凭：{{ c.让他深信的证据 || '—' }}）</p>
+                <p class="dj-muted">驱使行动：{{ c.驱使行动 || '—' }}</p>
+                <p
+                  v-if="c.真相偏差"
+                  class="dj-muted dj-fold"
+                  :class="{ 'dj-folded': 错位可点(c.状态, c.真相偏差) }"
+                  :role="错位可点(c.状态, c.真相偏差) ? 'button' : undefined"
+                  :tabindex="错位可点(c.状态, c.真相偏差) ? 0 : undefined"
+                  :title="错位可点(c.状态, c.真相偏差) ? 揭开提示(错位折叠中(c.谁, c.事项, c.状态, c.真相偏差)) : undefined"
+                  @click="错位可点(c.状态, c.真相偏差) && 点开(错位键(c.谁, c.事项))"
+                  @keydown.enter.prevent="错位可点(c.状态, c.真相偏差) && 点开(错位键(c.谁, c.事项))"
+                  @keydown.space.prevent="错位可点(c.状态, c.真相偏差) && 点开(错位键(c.谁, c.事项))"
+                >
+                  <template v-if="错位折叠中(c.谁, c.事项, c.状态, c.真相偏差)">{{ 折叠文案('错位') }}</template>
+                  <template v-else>真相偏差：{{ c.真相偏差 }}</template>
+                </p>
+              </div>
+            </template>
+            <template v-if="(账本.因果债 || []).length">
+              <p class="dj-muted"><b>因果债（回旋镖）</b></p>
+              <div v-for="k in 账本.因果债 || []" :key="k.名" class="dj-row">
+                <b>{{ k.名 }}</b>
+                <div class="dj-ctl-dd">
+                  <button class="dj-select dj-ctl-dd-btn" aria-haspopup="listbox" :aria-expanded="打开的下拉 === '债' + k.名" @click="切下拉('债' + k.名)" @keydown.esc="打开的下拉 = ''">
+                    <span class="dj-ctl-val">{{ k.状态 }}</span><span class="dj-ctl-caret" aria-hidden="true"></span>
+                  </button>
+                  <ul v-if="打开的下拉 === '债' + k.名" class="dj-ctl-list" role="listbox" aria-label="因果债状态">
+                    <li v-for="st in 因果债状态列表" :key="st" role="option" tabindex="0" :aria-selected="st === k.状态"
+                      @click="选下拉(() => 改因果债状态(k.名, st))"
+                      @keydown.enter.prevent="选下拉(() => 改因果债状态(k.名, st))"
+                      @keydown.space.prevent="选下拉(() => 改因果债状态(k.名, st))"
+                      @keydown.down.prevent="移到相邻项($event, 1)"
+                      @keydown.up.prevent="移到相邻项($event, -1)"
+                    >{{ st }}</li>
+                  </ul>
+                </div>
+                <button class="dj-mini" @click="改因果债状态(k.名, null)">删</button>
+                <p class="dj-p">{{ k.事由 }}（受害/见证：{{ k.受害或见证 || '—' }}）</p>
+                <p
+                  v-if="k.反噬方向"
+                  class="dj-muted dj-fold"
+                  :class="{ 'dj-folded': 因果债可点(k.状态, k.反噬方向) }"
+                  :role="因果债可点(k.状态, k.反噬方向) ? 'button' : undefined"
+                  :tabindex="因果债可点(k.状态, k.反噬方向) ? 0 : undefined"
+                  :title="因果债可点(k.状态, k.反噬方向) ? 揭开提示(因果债折叠中(k.名, k.状态, k.反噬方向)) : undefined"
+                  @click="因果债可点(k.状态, k.反噬方向) && 点开(因果债键(k.名))"
+                  @keydown.enter.prevent="因果债可点(k.状态, k.反噬方向) && 点开(因果债键(k.名))"
+                  @keydown.space.prevent="因果债可点(k.状态, k.反噬方向) && 点开(因果债键(k.名))"
+                >
+                  <template v-if="因果债折叠中(k.名, k.状态, k.反噬方向)">{{ 折叠文案('因果债') }}</template>
+                  <template v-else>反噬方向：{{ k.反噬方向 }}</template>
+                </p>
+              </div>
+            </template>
+            <template v-if="(账本.隐秘暴露 || []).length">
+              <p class="dj-muted"><b>隐秘暴露（怀疑链）</b></p>
+              <div v-for="e in 账本.隐秘暴露 || []" :key="e.隐秘事项 + '::' + e.怀疑者" class="dj-row">
+                <b>{{ e.怀疑者 }} → {{ e.隐秘事项 }}</b>
+                <div class="dj-ctl-dd">
+                  <button class="dj-select dj-ctl-dd-btn" aria-haspopup="listbox" :aria-expanded="打开的下拉 === '曝' + e.怀疑者 + e.隐秘事项" @click="切下拉('曝' + e.怀疑者 + e.隐秘事项)" @keydown.esc="打开的下拉 = ''">
+                    <span class="dj-ctl-val">{{ e.阶段 }}</span><span class="dj-ctl-caret" aria-hidden="true"></span>
+                  </button>
+                  <ul v-if="打开的下拉 === '曝' + e.怀疑者 + e.隐秘事项" class="dj-ctl-list" role="listbox" aria-label="隐秘暴露阶段">
+                    <li v-for="st in 暴露阶段列表" :key="st" role="option" tabindex="0" :aria-selected="st === e.阶段"
+                      @click="选下拉(() => 改隐秘暴露阶段(e.隐秘事项, e.怀疑者, st))"
+                      @keydown.enter.prevent="选下拉(() => 改隐秘暴露阶段(e.隐秘事项, e.怀疑者, st))"
+                      @keydown.space.prevent="选下拉(() => 改隐秘暴露阶段(e.隐秘事项, e.怀疑者, st))"
+                      @keydown.down.prevent="移到相邻项($event, 1)"
+                      @keydown.up.prevent="移到相邻项($event, -1)"
+                    >{{ st }}</li>
+                  </ul>
+                </div>
+                <button class="dj-mini" @click="改隐秘暴露阶段(e.隐秘事项, e.怀疑者, null)">删</button>
+                <p class="dj-p">破绽（{{ (e.已暴露破绽 || []).length }} 条）：{{ (e.已暴露破绽 || []).join('；') || '—' }}</p>
+                <p
+                  v-if="e.下一步试探"
+                  class="dj-muted dj-fold"
+                  :class="{ 'dj-folded': 试探可点(e.阶段, e.下一步试探) }"
+                  :role="试探可点(e.阶段, e.下一步试探) ? 'button' : undefined"
+                  :tabindex="试探可点(e.阶段, e.下一步试探) ? 0 : undefined"
+                  :title="试探可点(e.阶段, e.下一步试探) ? 揭开提示(试探折叠中(e.隐秘事项, e.怀疑者, e.阶段, e.下一步试探)) : undefined"
+                  @click="试探可点(e.阶段, e.下一步试探) && 点开(试探键(e.隐秘事项, e.怀疑者))"
+                  @keydown.enter.prevent="试探可点(e.阶段, e.下一步试探) && 点开(试探键(e.隐秘事项, e.怀疑者))"
+                  @keydown.space.prevent="试探可点(e.阶段, e.下一步试探) && 点开(试探键(e.隐秘事项, e.怀疑者))"
+                >
+                  <template v-if="试探折叠中(e.隐秘事项, e.怀疑者, e.阶段, e.下一步试探)">{{ 折叠文案('试探') }}</template>
+                  <template v-else>下一步试探：{{ e.下一步试探 }}</template>
+                </p>
+              </div>
+            </template>
+            <template v-if="(账本.诱惑交易 || []).length">
+              <p class="dj-muted"><b>饮鸩止渴（魔鬼交易）</b></p>
+              <div v-for="b in 账本.诱惑交易 || []" :key="b.名" class="dj-row">
+                <b>{{ b.名 }}</b>
+                <span v-if="b.筹码来源" class="dj-muted">{{ b.筹码来源 }}</span>
+                <div class="dj-ctl-dd">
+                  <button class="dj-select dj-ctl-dd-btn" aria-haspopup="listbox" :aria-expanded="打开的下拉 === '诱' + b.名" @click="切下拉('诱' + b.名)" @keydown.esc="打开的下拉 = ''">
+                    <span class="dj-ctl-val">{{ b.状态 }}</span><span class="dj-ctl-caret" aria-hidden="true"></span>
+                  </button>
+                  <ul v-if="打开的下拉 === '诱' + b.名" class="dj-ctl-list" role="listbox" aria-label="诱惑交易状态">
+                    <li v-for="st in 诱惑状态列表" :key="st" role="option" tabindex="0" :aria-selected="st === b.状态"
+                      @click="选下拉(() => 改诱惑交易状态(b.名, st))"
+                      @keydown.enter.prevent="选下拉(() => 改诱惑交易状态(b.名, st))"
+                      @keydown.space.prevent="选下拉(() => 改诱惑交易状态(b.名, st))"
+                      @keydown.down.prevent="移到相邻项($event, 1)"
+                      @keydown.up.prevent="移到相邻项($event, -1)"
+                    >{{ st }}</li>
+                  </ul>
+                </div>
+                <button class="dj-mini" @click="改诱惑交易状态(b.名, null)">删</button>
+                <p class="dj-p">甜头：{{ b.当下甜头 || '—' }}</p>
+                <p
+                  v-if="b.隐性代价"
+                  class="dj-muted dj-fold"
+                  :class="{ 'dj-folded': 诱惑可点(b.状态, b.隐性代价) }"
+                  :role="诱惑可点(b.状态, b.隐性代价) ? 'button' : undefined"
+                  :tabindex="诱惑可点(b.状态, b.隐性代价) ? 0 : undefined"
+                  :title="诱惑可点(b.状态, b.隐性代价) ? 揭开提示(诱惑折叠中(b.名, b.状态, b.隐性代价)) : undefined"
+                  @click="诱惑可点(b.状态, b.隐性代价) && 点开(诱惑键(b.名))"
+                  @keydown.enter.prevent="诱惑可点(b.状态, b.隐性代价) && 点开(诱惑键(b.名))"
+                  @keydown.space.prevent="诱惑可点(b.状态, b.隐性代价) && 点开(诱惑键(b.名))"
+                >
+                  <template v-if="诱惑折叠中(b.名, b.状态, b.隐性代价)">{{ 折叠文案('诱惑') }}</template>
+                  <template v-else>隐性代价：{{ b.隐性代价 }}</template>
+                </p>
+              </div>
+            </template>
+            <template v-if="(账本.局势退路 || []).length">
+              <p class="dj-muted"><b>局势退路与多方牵制</b></p>
+              <div v-for="s in 账本.局势退路 || []" :key="s.名" class="dj-row">
+                <b>{{ s.名 }}</b>
+                <span class="dj-tag">{{ s.类别 }}</span>
+                <div class="dj-ctl-dd">
+                  <button class="dj-select dj-ctl-dd-btn" aria-haspopup="listbox" :aria-expanded="打开的下拉 === '退' + s.名" @click="切下拉('退' + s.名)" @keydown.esc="打开的下拉 = ''">
+                    <span class="dj-ctl-val">{{ s.状态 }}</span><span class="dj-ctl-caret" aria-hidden="true"></span>
+                  </button>
+                  <ul v-if="打开的下拉 === '退' + s.名" class="dj-ctl-list" role="listbox" aria-label="局势退路状态">
+                    <li v-for="st in 局势退路状态列表" :key="st" role="option" tabindex="0" :aria-selected="st === s.状态"
+                      @click="选下拉(() => 改局势退路状态(s.名, st))"
+                      @keydown.enter.prevent="选下拉(() => 改局势退路状态(s.名, st))"
+                      @keydown.space.prevent="选下拉(() => 改局势退路状态(s.名, st))"
+                      @keydown.down.prevent="移到相邻项($event, 1)"
+                      @keydown.up.prevent="移到相邻项($event, -1)"
+                    >{{ st }}</li>
+                  </ul>
+                </div>
+                <button class="dj-mini" @click="改局势退路状态(s.名, null)">删</button>
+                <p class="dj-p">{{ s.涉及方 }}｜变数/脆弱点：{{ s.脆弱点或变数 || '—' }}</p>
+              </div>
+            </template>
+            <p v-if="!(账本.认知错位 || []).length && !(账本.因果债 || []).length && !(账本.隐秘暴露 || []).length && !(账本.诱惑交易 || []).length && !(账本.局势退路 || []).length" class="dj-empty">还没有误解、因果债、秘密暴露、诱惑交易或退路变局记录。</p>
           </div>
 
           <!-- 阶段 A: 记忆审计(只读) —— 让"这一轮到底读了哪些 AM、有没有缺失"可回看 -->
@@ -578,6 +995,23 @@
               <p v-if="(账本.待读队列 || []).length" class="dj-muted">待读队列 {{ 账本.待读队列.length }} 条：{{ 账本.待读队列.map(t => t.记忆引用).join('、') }}（下一轮完整读取）</p>
             </template>
             <p v-else class="dj-empty">还没有读取记录（下一轮编排后出现）</p>
+          </div>
+
+          <!-- 账本备份（导出 / 导入 JSON，不带敏感密钥） -->
+          <div class="dj-card">
+            <div class="dj-card-h">账本备份<span class="k">· 导出 / 导入当前聊天账本与书纲</span></div>
+            <div class="dj-actions">
+              <button class="dj-btn" @click="导出账本">复制账本 JSON</button>
+              <button class="dj-btn" @click="切展开('导入账本')">{{ 展开集.includes('导入账本') ? '收起导入' : '导入账本 JSON' }}</button>
+            </div>
+            <div v-if="展开集.includes('导入账本')" class="dj-desk-form">
+              <textarea v-model="导入文本" class="dj-input" rows="4" placeholder="粘贴导出的剧情导演账本 JSON…"></textarea>
+              <div class="dj-inline">
+                <button class="dj-btn danger" @click="执行导入账本">覆盖当前聊天账本</button>
+                <button class="dj-mini" @click="导入文本 = ''">清空输入</button>
+              </div>
+              <p class="dj-hint">导入会覆盖当前聊天的账本并立即落盘与同步备忘，不影响你的全局接口配置。</p>
+            </div>
           </div>
 
           <!-- 终局操作(规格 B1/B2 第二段): 与结算卡同页(语义自洽)。「清空账本」保持在原处不移动(DOM 契约优先) -->
@@ -621,9 +1055,9 @@
         </section>
 
         <!-- 日志 -->
-        <section v-else-if="当前页 === '日志'" class="dj-sec">
+        <section v-else-if="当前页 === '日志'" class="dj-sec dj-sec-logs">
           <!-- J 指标卡(只读指标账): 第二轮方案 5.2 从本幕页挪到这里(诊断) -->
-          <div class="dj-card">
+          <div class="dj-card dj-span-all">
             <div class="dj-card-h">数据<span class="k">· 伏笔回收、张力起伏、指令执行</span></div>
             <div class="dj-metrics">
               <!-- 回收率 = **队列口径**(同一批伏笔的比), 不用章节统计求和(那会算出 >100%, 见 P1 111%)。
@@ -636,6 +1070,13 @@
               <span class="dj-metric"><b>{{ 张力文本(指标.张力峰) }}/{{ 张力文本(指标.张力谷) }}</b>张力峰/谷<em>本章起伏 {{ 章起伏 }}</em></span>
               <span class="dj-metric"><b>{{ 指标.冲突推进数 }}</b>冲突推进<em>已结算 {{ 指标.明细.已结算章数 }} 章</em></span>
               <span class="dj-metric"><b>{{ 指标.受挫次数 }}</b>受挫次数</span>
+              <!-- P7c（需求位 #552 第 ② 条）：**未付代价必须被看见**。
+                   光有一条账、用户看不见等于没有 —— 今天已栽过一次"记账了但没人读"（D21 计数器）。
+                   数据源：`账本.统计.未付代价`（只增不减，不被 `代价保留条数` 裁剪）。
+                   为什么用 v-if 而不是永远显示：为 0 时它没有信息量，只在"世界欠着什么"时出现。 -->
+              <span v-if="未付代价 > 0" class="dj-metric dj-bad">
+                <b>{{ 未付代价 }}</b>世界欠账<em>义务被撤下、代价待补演</em>
+              </span>
               <!-- 2026-11-24 P2b E4: 文案必须跟形状一起改 —— `核验总` 现在**只含"将发生"的施压核验**，
                    不再含 `已为真`/`命运`（那两类天然兑现，单列成"世界事实"）。不改就是骗人。 -->
               <!-- 2026-11-24 P4-C: 执行率降格为计数板（删百分比，理由见上面终值那块） -->
@@ -694,7 +1135,7 @@
         </section>
 
         <!-- 设置 -->
-        <section v-else class="dj-sec">
+        <section v-else class="dj-sec dj-sec-settings">
           <!-- 第二轮方案 5.2: 决定剧情走向的设置放最上面(强度 + 红线 + 保护名单) -->
           <div class="dj-card">
             <div class="dj-card-h">剧情走向</div>
@@ -712,7 +1153,7 @@
                 :style="{ '--fill': ((设置.导演.强度档位 - 1) / 3 * 100).toFixed(1) + '%' }"
                 aria-label="戏剧强度档位"
               />
-              <span class="dj-ctl-ticks" aria-hidden="true"><i></i><b>1</b><i></i><b>2</b><i></i><b>3</b><i></i><b>4</b><i></i></span>
+              <span class="dj-ctl-ticks" aria-hidden="true"><b>1</b><b>2</b><b>3</b><b>4</b></span>
             </div>
             <!-- 第二轮方案 7.1: 原「真实命运模式」并进档位 —— 这一行写清这一档允许谁死/走 -->
             <p class="dj-hint">
@@ -742,6 +1183,8 @@
                     @click="选下拉(() => { 设置.导演.类型 = 项 })"
                     @keydown.enter.prevent="选下拉(() => { 设置.导演.类型 = 项 })"
                     @keydown.space.prevent="选下拉(() => { 设置.导演.类型 = 项 })"
+                    @keydown.down.prevent="移到相邻项($event, 1)"
+                    @keydown.up.prevent="移到相邻项($event, -1)"
                   >
                     <b class="dj-ctl-dd-name">{{ 项 }}</b>
                     <span v-if="项 !== '不限'" class="dj-ctl-dd-sub">{{ 类型说明(项) }}</span>
@@ -802,6 +1245,43 @@
 
           <div class="dj-card">
             <div class="dj-card-h">接口</div>
+            <!-- 多套接口预设：切模型/中转站时一键保存、切换、删除 -->
+            <div class="dj-ctl-field">
+              <span class="dj-ctl-lab">接口预设<span class="dj-ctl-readout">{{ 预设名列表.length ? `${预设名列表.length} 套已存` : '暂无预设' }}</span></span>
+              <div class="dj-inline">
+                <div class="dj-ctl-dd">
+                  <button
+                    class="dj-select dj-ctl-dd-btn"
+                    aria-haspopup="listbox"
+                    :aria-expanded="打开的下拉 === '接口预设'"
+                    @click="切下拉('接口预设')"
+                    @keydown.esc="打开的下拉 = ''"
+                  >
+                    <span class="dj-ctl-val">{{ 选中预设 || '（选择预设切换）' }}</span><span class="dj-ctl-caret" aria-hidden="true"></span>
+                  </button>
+                  <ul v-if="打开的下拉 === '接口预设'" class="dj-ctl-list" role="listbox" aria-label="接口预设列表">
+                    <li
+                      v-for="名 in 预设名列表"
+                      :key="名"
+                      role="option"
+                      tabindex="0"
+                      :aria-selected="名 === 选中预设"
+                      @click="选下拉(() => 套用接口预设(名))"
+                      @keydown.enter.prevent="选下拉(() => 套用接口预设(名))"
+                      @keydown.space.prevent="选下拉(() => 套用接口预设(名))"
+                      @keydown.down.prevent="移到相邻项($event, 1)"
+                      @keydown.up.prevent="移到相邻项($event, -1)"
+                    >{{ 名 }}</li>
+                    <li v-if="!预设名列表.length" class="dj-muted">在下方输入预设名并点「保存预设」</li>
+                  </ul>
+                </div>
+                <button v-if="选中预设 && 设置.接口预设?.[选中预设]" class="dj-mini" @click="删除接口预设(选中预设)">删预设</button>
+              </div>
+              <div class="dj-inline">
+                <input v-model="新预设名" class="dj-input" placeholder="预设名，如：DeepSeek / Claude 中转" @keyup.enter="保存接口预设" />
+                <button class="dj-btn" @click="保存接口预设">保存预设</button>
+              </div>
+            </div>
             <label class="dj-field">地址<input v-model="设置.接口.地址" placeholder="https://... (末尾自动补 /v1)" /></label>
             <label class="dj-field">密钥<input v-model="设置.接口.密钥" type="password" /></label>
             <!-- 模型选择也是自绘（原生建议列表的下拉层无法样式化, 属于"原生外观"）：列表就地展开, 也可手填 -->
@@ -834,7 +1314,8 @@
               <button class="dj-btn" :disabled="拉取中" @click="拉取模型">{{ 拉取中 ? '拉取中…' : '获取模型列表' }}</button>
               <button class="dj-btn" :disabled="测试中" @click="点击测试连接">{{ 测试中 ? '测试中…' : '测试连接' }}</button>
               <label class="dj-field inline">最大token<input v-model.number="设置.接口.最大token" type="number" /></label>
-              <label class="dj-field inline">温度<input v-model.number="设置.接口.温度" type="number" step="0.1" /></label>
+              <label class="dj-field inline">创作温度<input v-model.number="设置.接口.温度" type="number" step="0.1" /></label>
+              <label class="dj-field inline">对账温度<input v-model.number="设置.接口.对账温度" type="number" step="0.1" /></label>
               <label class="dj-check"><input type="checkbox" v-model="设置.接口.流式" :aria-checked="!!设置.接口.流式" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>流式</label>
               <!-- 直连(学彼方): 导演自己请求接口, 不经过酒馆的生成管线 -->
               <label class="dj-check"><input type="checkbox" v-model="设置.接口.直连" :aria-checked="!!设置.接口.直连" role="switch" @change="切直连" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>直连</label>
@@ -857,7 +1338,7 @@
                 <pre class="dj-pre">{{ (测试结果.探测 || []).join('\n') }}</pre>
               </div>
             </template>
-            <p class="dj-hint">最大输出Token：推理模型需要较大值（回退值 ≥16384）。实测你的端点接受 60000，不要调到 4096 —— 思维链会把小预算吃光、正文返空。</p>
+            <p class="dj-hint">最大输出Token：推理模型需要较大值（回退值 ≥16384）。实测你的端点接受 60000，不要调到 4096 —— 思维链会把小预算吃光、正文返空。常规记账/对账轮用「对账温度」（默认 0.2），写书纲/开新章自动切到「创作温度」（默认 0.8）。</p>
           </div>
 
           <div class="dj-card">
@@ -973,10 +1454,6 @@
 
           <div class="dj-card">
             <div class="dj-card-h">提示词</div>
-            <label class="dj-check"><input type="checkbox" v-model="设置.导演.破限" :aria-checked="!!设置.导演.破限" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>破限</label>
-            <label class="dj-check"><input type="checkbox" v-model="设置.导演.头部填充" :aria-checked="!!设置.导演.头部填充" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>头部填充</label>
-            <input v-if="设置.导演.头部填充" v-model="设置.导演.头部填充文本" class="dj-input" placeholder="留空使用内置小说原文" />
-            <label class="dj-check"><input type="checkbox" v-model="设置.导演.防截断" :aria-checked="!!设置.导演.防截断" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>防截断</label>
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.预填充" :aria-checked="!!设置.导演.预填充" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>预填充</label>
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.读取世界书" :aria-checked="!!设置.导演.读取世界书" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>引擎读世界书</label>
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.读取全局世界书" :aria-checked="!!设置.导演.读取全局世界书" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>包含全局世界书</label>
@@ -1021,8 +1498,8 @@ import { 应显示更新弹条 } from '../共用/更新弹条判定';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { 本章进度文本, 世界时间天数 } from './提醒';
 import { 截断核验文本 } from './可观测摘要';
-import { 取根变量, 层序, 悬浮球直径, 弹窗变量, 弹窗兜底配色, 取弹窗配色 } from './主题';
-import { useSettingsStore, 立即保存设置 } from './settings';
+import { 取根变量, 层序, 悬浮球直径, 弹窗变量, 弹窗兜底配色, 取弹窗配色, 深色 } from './主题';
+import { useSettingsStore, 立即保存设置, 删除全局接口预设 } from './settings';
 import { useHost } from './host';
 import {
   UI_KEY, useConsoleStore, useDeathStore, useDebugStore, useStateStore, useUpdatingStore,
@@ -1034,7 +1511,7 @@ import { 伏笔时间轴 } from './取料';
 import { 取到期伏笔 } from './证据链';
 import { fetchModelList, 诊断接口配置, 测试连接, 直连是否已降级, 重置直连降级, type 测试连接结果 } from './api';
 import { 计算判据, 终值日志行 } from './指标';
-import { 章回受管, 章回键, 伏笔受管, 伏笔键, 切换揭开, 折叠中, 折叠文案, 揭开提示 } from './防剧透';
+import { 章回受管, 章回键, 伏笔受管, 伏笔键, 裂缝受管, 裂缝键, 暗钟受管, 暗钟键, 错位受管, 错位键, 因果债受管, 因果债键, 诱惑受管, 诱惑键, 两难受管, 两难键, 试探受管, 试探键, 切换揭开, 折叠中, 折叠文案, 揭开提示 } from './防剧透';
 import { 落定剧终, 解除剧终, 请求收官 } from './快照';
 import { 读书纲覆盖, 写书纲覆盖 } from './运行状态';
 import { 挂靠伏笔, 规范化书纲覆盖, type 书纲覆盖 as 书纲覆盖类型 } from './书纲';
@@ -1049,7 +1526,10 @@ import { 列出导演条目, 清空导演条目 } from './世界书落点';
 import { 使用面板机制 } from '../共用/面板机制';
 // 列表类设置的文本 → 名单: 三家统一按换行切(逗号/顿号不再当分隔符)
 import { 解析名单 } from '../共用/世界书排除';
-import { 伏笔状态列表, 冲突阶段列表, 偏离度列表, 节拍列表, 类型列表, type 伏笔状态, type 冲突阶段, type 死亡抉择, type 判据, type 伏笔, type 证据引用 } from './schema';
+import { 伏笔状态列表, 冲突阶段列表, 弧线阶段列表, 偏离度列表, 节拍列表, 类型列表, 裂缝阶段列表, 两难状态列表, 倒计时状态列表, 错位状态列表, 因果债状态列表, 暴露阶段列表, 诱惑状态列表, 局势退路状态列表, type 伏笔状态, type 冲突阶段, type 死亡抉择, type 判据, type 伏笔, type 证据引用, type 章义务, type 裂缝阶段, type 两难状态, type 倒计时状态, type 错位状态, type 因果债状态, type 暴露阶段, type 诱惑状态, type 局势退路状态 } from './schema';
+import { 判定达成 } from './章契约';
+import { 导出账本备份文本, 解析账本备份文本 } from './数据备份';
+import { klona } from 'klona';
 
 /**
  * 故事类型的一句话说明(2026-11-12)。
@@ -1069,14 +1549,17 @@ const consoleStore = useConsoleStore();
 const updatingStore = useUpdatingStore();
 const deathStore = useDeathStore();
 
-// 窗口机制是共用的(几何/拖动/阴影/偏好), 这里只交"剧情导演长什么样"+ 存储接缝
+// 窗口机制是共用的(几何/拖动/阴影/偏好), 这里交"剧情导演长什么样"+ 大小面板尺寸 + 存储接缝
 const 面板 = 使用面板机制({
   面板类名: 'dj-panel',
   阴影变量: '--dj-shadow',
   球直径: 悬浮球直径,
   阴影层序: 层序.面板阴影,
-  面板宽: 460,
-  面板高: 620,
+  面板宽: 480,
+  面板高: 640,
+  大面板宽: 980,
+  大面板高: 700,
+  默认大面板: true,
   提示条: { 取配色: 取弹窗配色, 设配色: setToastColors, 设锚点: setToastAnchor, 设抑制: setToastSuppressed },
   存储: {
     读全局: () => useHost().vars.get({ type: 'global' })?.[UI_KEY],
@@ -1086,7 +1569,57 @@ const 面板 = 使用面板机制({
   },
 });
 
-const { rootEl, panelRef, headerEl, parentWin, theme, panelOpen, orbStyle, panelStyleRef, onOrbPointerDown, onOrbClick, onPanelPointerDown, closePanel, 球心坐标, 贴球锚点 } = 面板;
+const {
+  rootEl,
+  panelRef,
+  headerEl,
+  parentWin,
+  theme,
+  panelOpen,
+  orbStyle,
+  panelStyleRef,
+  onOrbPointerDown,
+  onOrbClick: 原始点球,
+  onPanelPointerDown,
+  closePanel: 原始收起,
+  淡出阴影,
+  isNarrow,
+  isWide,
+  切换大面板,
+  贴球锚点,
+  同步贴球锚点,
+} = 面板;
+
+// 收起面板的平滑淡出态(系统开启减少动效时跳过延迟直接收起)
+const 收起中 = ref(false);
+let 收起定时器: ReturnType<typeof setTimeout> | null = null;
+function closePanel() {
+  if (!panelOpen.value || 收起中.value) return;
+  const 减少动效 = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if (减少动效) {
+    原始收起();
+    return;
+  }
+  收起中.value = true;
+  淡出阴影(160);
+  收起定时器 = setTimeout(() => {
+    收起定时器 = null;
+    收起中.value = false;
+    原始收起();
+  }, 155);
+}
+function onOrbClick() {
+  if (panelOpen.value) {
+    closePanel();
+    return;
+  }
+  if (收起定时器) {
+    clearTimeout(收起定时器);
+    收起定时器 = null;
+    收起中.value = false;
+  }
+  原始点球();
+}
 
 const 账本 = computed(() => stateStore.data);
 const 设置 = computed(() => settingsStore.settings);
@@ -1142,19 +1675,24 @@ const 死亡选项: 死亡抉择[] = ['视角转移', '世界观内复活', '剧
  */
 const 更新弹条ID = '剧情导演_更新弹条';
 let 更新弹条El: HTMLElement | null = null;
+let 弹条开始时刻 = 0;
+let 弹条计时器: ReturnType<typeof setInterval> | null = null;
+
+function 弹条计时文本(): string {
+  const 秒 = Math.max(0, Math.floor((Date.now() - (弹条开始时刻 || Date.now())) / 1000));
+  return `${String(Math.floor(秒 / 60)).padStart(2, '0')}:${String(秒 % 60).padStart(2, '0')}`;
+}
 
 const 更新弹条CSS =
-  `position:fixed;top:0;left:0;z-index:${层序.更新弹条};display:none;align-items:center;gap:9px;padding:7px 9px 7px 15px;border-radius:999px;` +
-  `background:var(${弹窗变量.bg},${弹窗兜底配色.bg});border:1px solid var(${弹窗变量.border},${弹窗兜底配色.border});color:var(${弹窗变量.text},${弹窗兜底配色.text});` +
-  `font:12px/1.4 "Segoe UI","Microsoft YaHei",sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.45);user-select:none;white-space:nowrap;` +
-  `transform-origin:left center;animation:djPillIn .32s cubic-bezier(.34,1.56,.64,1);`;
+  `position:fixed;top:0;left:0;z-index:${层序.更新弹条};display:none;align-items:center;gap:8px;height:36px;padding:0 6px 0 13px;border-radius:999px;` +
+  `background:var(${弹窗变量.bg},${弹窗兜底配色.bg});border:1px solid color-mix(in srgb,var(${弹窗变量.accent},${弹窗兜底配色.accent}) 42%,transparent);color:var(${弹窗变量.text},${弹窗兜底配色.text});` +
+  `font:12.5px/1.4 ${深色.body};box-shadow:0 10px 26px rgba(0,0,0,.22);user-select:none;white-space:nowrap;cursor:pointer;` +
+  `transform-origin:left center;animation:djPillIn .22s cubic-bezier(.22,1,.36,1);`;
 
 /**
  * 贴球左方弹出(左边放不下就弹到右边), 垂直居中对齐球。
  *
  * 取点统一交给 面板机制 的 贴球锚点: **被收纳坞收走时贴坞里的代理图标**, 否则贴球 iframe 的真实矩形。
- * 收纳后坞把球藏了却没搬走 iframe, 只贴 iframe 会落在"球原来的位置"; 图标 28×28 比球小,
- * 半径也随它走, 所以贴球间距会跟着缩(用户要的"大小也匹配")。
  */
 function 定位更新弹条() {
   const el = 更新弹条El;
@@ -1162,6 +1700,10 @@ function 定位更新弹条() {
   if (!el || !el.isConnected || !pw) return;
   const vw = pw.innerWidth;
   const vh = pw.innerHeight;
+  if (vw < 700) {
+    el.style.whiteSpace = 'normal';
+    el.style.maxWidth = `${Math.min(240, vw - 96)}px`;
+  }
   const w = el.offsetWidth || 200;
   const h = el.offsetHeight || 36;
   const { x: 心x, y: 心y, r: 半径 } = 贴球锚点.value;
@@ -1180,8 +1722,10 @@ function 确保更新弹条(doc: Document): HTMLElement {
     const style = doc.createElement('style');
     style.id = 'dj-pill-style';
     style.textContent =
-      '@keyframes dj-pill-breath{0%,100%{opacity:.35}50%{opacity:1}}' +
-      '@keyframes djPillIn{from{opacity:0;transform:translateX(14px) scale(.9)}to{opacity:1;transform:none}}';
+      '@keyframes dj-pill-spin{to{transform:rotate(360deg)}}' +
+      '@keyframes djPillIn{from{opacity:0;transform:translateX(8px)}to{opacity:1;transform:none}}' +
+      `#${更新弹条ID} .dj-pill-cancel:hover{border-color:var(${弹窗变量.accent},${弹窗兜底配色.accent})!important;color:var(${弹窗变量.accent},${弹窗兜底配色.accent})!important;background:color-mix(in srgb,var(${弹窗变量.accent},${弹窗兜底配色.accent}) 14%,transparent)!important}` +
+      `@media (prefers-reduced-motion: reduce){#${更新弹条ID},#${更新弹条ID} *{animation:none!important}}`;
     doc.head.appendChild(style);
   }
   const el = doc.createElement('div');
@@ -1193,9 +1737,10 @@ function 确保更新弹条(doc: Document): HTMLElement {
     if (配色[键]) el.style.setProperty(变量, 配色[键]);
   }
   el.innerHTML =
-    `<span style="width:7px;height:7px;border-radius:50%;background:var(${弹窗变量.accent},${弹窗兜底配色.accent});display:inline-block;animation:dj-pill-breath 1.4s ease-in-out infinite;flex:none;"></span>` +
+    `<span style="width:13px;height:13px;border-radius:50%;border:2px solid var(${弹窗变量.border},${弹窗兜底配色.border});border-top-color:var(${弹窗变量.accent},${弹窗兜底配色.accent});display:inline-block;animation:dj-pill-spin .9s linear infinite;flex:none;box-sizing:border-box;"></span>` +
     `<span class="dj-pill-msg"></span>` +
-    `<button type="button" class="dj-pill-cancel" style="margin-left:2px;padding:3px 11px;border-radius:999px;border:1px solid var(${弹窗变量.accent},${弹窗兜底配色.accent});background:transparent;color:var(${弹窗变量.accent},${弹窗兜底配色.accent});font:inherit;cursor:pointer;">中断</button>`;
+    `<span class="dj-pill-clock" style="opacity:.82;font-family:${深色.num};font-size:11.5px;font-variant-numeric:tabular-nums;">${弹条计时文本()}</span>` +
+    `<button type="button" class="dj-pill-cancel" style="margin-left:2px;height:24px;padding:0 10px;border-radius:999px;border:1px solid var(${弹窗变量.border},${弹窗兜底配色.border});background:transparent;color:inherit;font:500 11.5px ${深色.body};cursor:pointer;transition:border-color .15s,color .15s,background .15s;">中断</button>`;
   const 中断钮 = el.querySelector('.dj-pill-cancel');
   if (中断钮) {
     中断钮.addEventListener('click', ev => {
@@ -1210,12 +1755,26 @@ function 确保更新弹条(doc: Document): HTMLElement {
   return el;
 }
 
+watch(更新中, (active, prev) => {
+  if (active && !prev) 弹条开始时刻 = Date.now();
+  if (!active) 弹条开始时刻 = 0;
+});
+
+watch(theme, () => {
+  if (!更新弹条El || !更新弹条El.isConnected) return;
+  const 配色 = 取弹窗配色(theme.value) as unknown as Record<string, string>;
+  for (const [键, 变量] of Object.entries(弹窗变量) as [string, string][]) {
+    if (配色[键]) 更新弹条El.style.setProperty(变量, 配色[键]);
+  }
+});
+
 // 2026-11-13: 依赖里必须带 panelOpen —— 面板开着时这条弹条要**移除**（不是 display:none）。
 // 面板内已有「中断编排」按钮，所以隐藏弹条不会丢掉中断能力。
 watch([更新中, () => updatingStore.message, panelOpen], ([active, message, open]) => {
   const doc = parentWin.value?.document;
   if (!doc) return;
   if (应显示更新弹条(!!active, !!open)) {
+    if (!弹条开始时刻) 弹条开始时刻 = Date.now();
     更新弹条El = 确保更新弹条(doc);
     const msg = 更新弹条El.querySelector('.dj-pill-msg');
     if (msg) msg.textContent = message || '导演编排中…';
@@ -1224,10 +1783,17 @@ watch([更新中, () => updatingStore.message, panelOpen], ([active, message, op
     更新弹条El.style.animation = 'none';
     void 更新弹条El.offsetWidth;
     更新弹条El.style.animation = '';
+    if (弹条计时器) clearInterval(弹条计时器);
+    弹条计时器 = setInterval(() => {
+      const clock = 更新弹条El?.querySelector('.dj-pill-clock');
+      if (clock) clock.textContent = 弹条计时文本();
+    }, 1000);
     定位更新弹条();
   } else if (更新弹条El) {
-    // 面板开着 / 已结束 → **真的移除**（跟烟火一致）。display:none 会留下"面板开关一次后
-    // 与 更新中 不同步"的组合态；移除+置 null，下次应显示为真时重建，天然自愈。
+    if (弹条计时器) {
+      clearInterval(弹条计时器);
+      弹条计时器 = null;
+    }
     更新弹条El.remove();
     更新弹条El = null;
   }
@@ -1239,6 +1805,10 @@ watch(贴球锚点, () => {
 });
 
 onUnmounted(() => {
+  if (弹条计时器) clearInterval(弹条计时器);
+  弹条计时器 = null;
+  if (收起定时器) clearTimeout(收起定时器);
+  收起定时器 = null;
   更新弹条El?.remove();
   更新弹条El = null;
 });
@@ -1314,6 +1884,78 @@ function 章回可点(): boolean {
 }
 function 章回折叠中(): boolean {
   return 折叠中(章回可点(), 已揭开.value, 章回键);
+}
+function 裂缝可点(阶段: string): boolean {
+  return 裂缝受管(防剧透开关.value, 阶段);
+}
+function 裂缝折叠中(角色ID: string, 阶段: string): boolean {
+  return 折叠中(裂缝可点(阶段), 已揭开.value, 裂缝键(角色ID));
+}
+function 暗钟可点(可见性: string, 状态: string): boolean {
+  return 暗钟受管(防剧透开关.value, 可见性, 状态);
+}
+function 暗钟折叠中(名: string, 可见性: string, 状态: string): boolean {
+  return 折叠中(暗钟可点(可见性, 状态), 已揭开.value, 暗钟键(名));
+}
+function 错位可点(状态: string, 真相偏差?: string): boolean {
+  return 错位受管(防剧透开关.value, 状态, 真相偏差);
+}
+function 错位折叠中(谁: string, 事项: string, 状态: string, 真相偏差?: string): boolean {
+  return 折叠中(错位可点(状态, 真相偏差), 已揭开.value, 错位键(谁, 事项));
+}
+function 因果债可点(状态: string, 反噬方向?: string): boolean {
+  return 因果债受管(防剧透开关.value, 状态, 反噬方向);
+}
+function 因果债折叠中(名: string, 状态: string, 反噬方向?: string): boolean {
+  return 折叠中(因果债可点(状态, 反噬方向), 已揭开.value, 因果债键(名));
+}
+function 诱惑可点(状态: string, 隐性代价?: string): boolean {
+  return 诱惑受管(防剧透开关.value, 状态, 隐性代价);
+}
+function 诱惑折叠中(名: string, 状态: string, 隐性代价?: string): boolean {
+  return 折叠中(诱惑可点(状态, 隐性代价), 已揭开.value, 诱惑键(名));
+}
+function 两难可点(状态: string): boolean {
+  return 两难受管(防剧透开关.value, 状态);
+}
+function 两难折叠中(名: string, 状态: string): boolean {
+  return 折叠中(两难可点(状态), 已揭开.value, 两难键(名));
+}
+function 试探可点(阶段: string, 下一步试探?: string): boolean {
+  return 试探受管(防剧透开关.value, 阶段, 下一步试探);
+}
+function 试探折叠中(隐秘事项: string, 怀疑者: string, 阶段: string, 下一步试探?: string): boolean {
+  return 折叠中(试探可点(阶段, 下一步试探), 已揭开.value, 试探键(隐秘事项, 怀疑者));
+}
+function 改诱惑交易状态(名: string, 状态: 诱惑状态 | null) {
+  命令.改诱惑交易状态(名, 状态);
+}
+function 改局势退路状态(名: string, 状态: 局势退路状态 | null) {
+  命令.改局势退路状态(名, 状态);
+}
+function 倒计时剩余文案(截止天: number, 状态: string): string {
+  if (状态 !== '进行中') return `截止第 ${截止天} 天（${状态}）`;
+  const 现天 = Number(账本.value.世界时间?.天数) || 0;
+  const 剩 = Math.round((Number(截止天) - 现天) * 10) / 10;
+  return 剩 <= 0 ? `已到期（截止第 ${截止天} 天，现第 ${Math.round(现天 * 10) / 10} 天）` : `剩余 ${剩} 天（截止第 ${截止天} 天）`;
+}
+function 改立场裂缝(角色ID: string, 阶段: 裂缝阶段 | null) {
+  命令.改立场裂缝(角色ID, 阶段);
+}
+function 改两难状态(名: string, 状态: 两难状态 | null) {
+  命令.改两难状态(名, 状态);
+}
+function 改倒计时状态(名: string, 状态: 倒计时状态 | null) {
+  命令.改倒计时状态(名, 状态);
+}
+function 改认知错位状态(谁: string, 事项: string, 状态: 错位状态 | null) {
+  命令.改认知错位状态(谁, 事项, 状态);
+}
+function 改因果债状态(名: string, 状态: 因果债状态 | null) {
+  命令.改因果债状态(名, 状态);
+}
+function 改隐秘暴露阶段(隐秘事项: string, 怀疑者: string, 阶段: 暴露阶段 | null) {
+  命令.改隐秘暴露阶段(隐秘事项, 怀疑者, 阶段);
 }
 /** 规格 A2: 展开态不持久化 —— 换页签就全部收回(刷新与换聊天由组件重建天然收回) */
 watch(当前页, () => {
@@ -1403,8 +2045,9 @@ function 切展开(键: string) {
 function 显示球气泡() {
   // 面板一开就不再挂气泡(2026-11-07): 它和面板并排显示, 看着就像"面板开着还在弹窗"
   if (panelOpen.value) return;
-  // 传**实时球心**（面板机制从 anchorX/anchorY 给）：拖动后立刻跟手, 不再依赖 toast 锚点
-  显示气泡(球悬停.value, 球心坐标.value);
+  // 先现量一次真实 iframe 矩形（被收纳在收纳栏里时也能立刻跟手），再取贴球锚点
+  同步贴球锚点();
+  显示气泡(球悬停.value, { x: 贴球锚点.value.x, y: 贴球锚点.value.y });
 }
 function 藏起球气泡() {
   藏气泡();
@@ -1482,6 +2125,17 @@ const 测试中 = ref(false);
 const 测试结果 = ref<测试连接结果 | null>(null);
 const 指标 = computed(() => 计算判据(账本.value));
 const 章起伏 = computed(() => 账本.value.指标?.本章累计?.起伏次数 ?? 0);
+/**
+ * **世界欠账**（P7c，需求位 #552 第 ② 条）：义务连续落空被撤下的累计笔数。
+ *
+ * 数据源是 `账本.统计.未付代价` —— **只增不减**，且不被 `代价保留条数 = 40` 裁剪。
+ * 为什么不直接数 `账本.代价.length`：那个数组会被裁剪，数出来的会是"最近 40 条里有几笔"，
+ * 而不是"世界一共欠了多少"。
+ *
+ * ⚠ 这个数字**必须露出来**：光往 `代价[]` 里落一条账、用户看不见，等于没落 ——
+ * 今天已经栽过一次"记账了但没人读"（D21 计数器）。
+ */
+const 未付代价 = computed(() => Math.max(0, Number(账本.value.统计?.未付代价) || 0));
 /**
  * 伏笔回收率显示: 数据异常(累计了结 > 累计埋设)时显示**显式异常态**, 不夹断也不显示 >100%
  * (数字与明细都来自 计算判据 ← 账本.指标 的累计计数器, 面板不另算一套)。
@@ -1570,9 +2224,14 @@ function 首行(文本: string): string {
 /** 第二轮方案 5.3: 球上的张力弧(0~10 → 环长百分比)与"本幕有确定事件/兑现目标"的提示点 */
 const 张力弧 = computed(() => Math.max(0, Math.min(10, Number(账本.value.张力?.当前) || 0)) * 10);
 const 有必演 = computed(() => {
-  // 2026-11-12(深化 ④): 一句就够 —— 台上不是「下令」时, 球上那个点必须熄掉(平静 / 熔断 / 剧终 /
-  // 暂停注入 / 已跳过 全在这一句里)。以前这里自己列了三条, 漏掉熔断与剧终, 于是熔断期还在亮。
+  // 2026-11-12(深化 ④): 台上不是「下令」时，球上提示点必须熄掉(平静 / 熔断 / 剧终 / 暂停 / 已跳过)。
+  // 2026-11-30(换轨补齐): 契约模式下只要本章还有未达成且未撤下的义务，或收官进行中，就点亮提示点。
   if (台上.value.结论.种类 !== '下令') return false;
+  if (账本.value.收官请求) return true;
+  const 契约 = 账本.value.章回?.契约;
+  if (契约 && (契约.义务 ?? []).length > 0) {
+    return (契约.义务 ?? []).some(义 => 义.状态 !== '已撤下' && !判定达成(义, 账本.value, '').达成);
+  }
   const 指令 = 账本.value.当前指令;
   return !!指令 && (!!指令.必演 || (指令.前情 ?? []).length > 0);
 });
@@ -1810,6 +2469,135 @@ function 改弧线阶段(角色: string, 值: string) {
 // 草稿与账本分离: 边打字边重注入没有意义, 点「应用到这一层」才走 命令.改当前指令。
 // ---------------------------------------------------------------------------
 const 指令草稿 = ref({ 节拍: '', 必演内容: '', 必演镜头外: false, 必演既成事实: false, 硬性要求: '' });
+// 本章契约草稿与实时状态（P7 换轨后真正生效的编排编辑）
+const 契约草稿 = ref({ 预计场数: 12, 章调: '', 新增引用: '' });
+function 义务实时状态(义: 章义务): string {
+  if (义.状态 === '已撤下') return '已撤下';
+  return 判定达成(义, 账本.value, '').达成 ? '已达成' : '顺延中';
+}
+function 重置契约草稿() {
+  const 契 = 账本.value.章回?.契约;
+  契约草稿.value = {
+    预计场数: Number(契?.预计场数) || 12,
+    章调: String(契?.章调 ?? ''),
+    新增引用: '',
+  };
+}
+watch(
+  () => 展开集.value.includes('改契约'),
+  开 => {
+    if (开) 重置契约草稿();
+  },
+);
+function 保存契约草稿() {
+  const 改了 = 命令.改章契约({ 预计场数: 契约草稿.value.预计场数, 章调: 契约草稿.value.章调 });
+  if (!改了) toastSuccess('没有改动', '剧情导演');
+}
+function 新增契约义务() {
+  const 引用 = 契约草稿.value.新增引用.trim();
+  if (!引用) return;
+  if (命令.改章契约({ 新增引用: 引用 })) 契约草稿.value.新增引用 = '';
+}
+function 撤下契约义务(引用: string) {
+  命令.改章契约({ 撤下引用: 引用 });
+}
+function 恢复契约义务(引用: string) {
+  命令.改章契约({ 恢复引用: 引用 });
+}
+
+// 多套接口预设（schema.接口预设 接线）
+const 新预设名 = ref('');
+const 选中预设 = ref('');
+const 预设名列表 = computed(() => Object.keys(设置.value.接口预设 ?? {}));
+function 保存接口预设() {
+  const 名 = 新预设名.value.trim() || 选中预设.value.trim();
+  if (!名) {
+    toastWarning('请先输入一个预设名称', '剧情导演');
+    return;
+  }
+  const 预设表 = 设置.value.接口预设 ?? (设置.value.接口预设 = {});
+  预设表[名] = klona(设置.value.接口);
+  选中预设.value = 名;
+  新预设名.value = '';
+  立即保存设置(设置.value);
+  toastSuccess(`已保存接口预设「${名}」`, '剧情导演');
+}
+function 套用接口预设(名: string) {
+  const 项 = 设置.value.接口预设?.[名];
+  if (!项) return;
+  设置.value.接口 = klona(项);
+  选中预设.value = 名;
+  重置直连降级();
+  立即保存设置(设置.value);
+  toastSuccess(`已切换到接口预设「${名}」`, '剧情导演');
+}
+function 删除接口预设(名: string) {
+  const 预设表 = 设置.value.接口预设;
+  if (!预设表 || !(名 in 预设表)) return;
+  delete 预设表[名];
+  if (选中预设.value === 名) 选中预设.value = '';
+  删除全局接口预设(名);
+  toastSuccess(`已删除接口预设「${名}」`, '剧情导演');
+}
+
+// 账本备份：导出 / 导入 JSON
+const 导入文本 = ref('');
+async function 导出账本() {
+  const 文本 = 导出账本备份文本(账本.value, 读书纲覆盖());
+  try {
+    await navigator.clipboard.writeText(文本);
+    toastSuccess('已复制当前聊天账本 JSON 到剪贴板', '剧情导演');
+  } catch {
+    try {
+      const 区 = document.createElement('textarea');
+      区.value = 文本;
+      document.body.appendChild(区);
+      区.select();
+      const 成 = document.execCommand('copy');
+      区.remove();
+      if (成) toastSuccess('已复制当前聊天账本 JSON 到剪贴板', '剧情导演');
+      else throw new Error('execCommand 返回 false');
+    } catch {
+      导入文本.value = 文本;
+      if (!展开集.value.includes('导入账本')) 切展开('导入账本');
+      toastWarning('剪贴板不可用：已把导出的 JSON 填进下方文本框，请手动复制', '剧情导演');
+    }
+  }
+}
+function 执行导入账本() {
+  const 结果 = 解析账本备份文本(导入文本.value);
+  if (!结果.成功) {
+    toastError(`导入失败：${结果.原因}`, '剧情导演');
+    return;
+  }
+  const 改前 = klona(账本.value);
+  const 新账 = {
+    ...结果.账本,
+    锚点楼层: 改前.锚点楼层,
+    处理到楼层: 改前.处理到楼层,
+    清空层: 改前.清空层,
+  };
+  stateStore.data = 新账;
+  const 落盘成功 = 提交账本变更(stateStore.data, 设置.value, {
+    重写备忘: 设置.value.导演.注入世界书条目,
+    重注本幕: !!死亡待决.value,
+  });
+  if (!落盘成功) {
+    stateStore.data = 改前;
+    toastError('导入落盘失败（请确认当前聊天已有至少一条楼层），已恢复原账本', '剧情导演');
+    return;
+  }
+  // 同步 chat meta 里的 已剧终 标志（loadData 取快照与 meta 的“或”，不同步会导致刷新后旧剧终复活）
+  写已剧终(!!新账.已剧终);
+  if (结果.书纲覆盖) {
+    写书纲覆盖(结果.书纲覆盖);
+    书纲覆盖.value = 结果.书纲覆盖;
+    stateStore.reload();
+  }
+  导入文本.value = '';
+  if (展开集.value.includes('导入账本')) 切展开('导入账本');
+  toastSuccess(结果.说明, '剧情导演');
+}
 function 重置指令草稿() {
   const 指令 = 账本.value.当前指令;
   指令草稿.value = {

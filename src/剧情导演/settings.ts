@@ -128,6 +128,32 @@ export const useSettingsStore = defineStore('daoyan-settings', () => {
   return { settings };
 });
 
+/**
+ * 删除某一项接口预设（直接从全局存储删键并刷新缓存/基线）：
+ * 导演的写回闸门刻意保持 `收集删除: false`（由 `tests/共用-设置写回.test.ts` 钉住），
+ * 所以删预设走这一条显式路径，绝不改宽写回闸门的默认语义。
+ */
+export function 删除全局接口预设(预设名: string): boolean {
+  const 名 = String(预设名 ?? '').trim();
+  if (!名) return false;
+  try {
+    useHost().vars.update(variables => {
+      const 份 = variables[SETTINGS_KEY];
+      if (是普通对象(份) && 是普通对象(份.接口预设) && 名 in 份.接口预设) {
+        delete 份.接口预设[名];
+      }
+      return variables;
+    }, { type: 'global' });
+    invalidateReadCache();
+    // 重新记一次基线，避免下一次保存把已删键再当基线比对
+    读全局设置();
+    return true;
+  } catch (error) {
+    console.warn('[剧情导演] 删除接口预设失败:', error);
+    return false;
+  }
+}
+
 /** 立即落盘设置: 「测试连接」这类"马上要用刚输入的配置"的场景(平时靠 300ms 防抖) */
 export function 立即保存设置(settings: Settings) {
   saveToGlobalMerged(klona(settings));
@@ -144,6 +170,8 @@ export function 立即保存设置(settings: Settings) {
  * @returns 实际删掉的键名
  */
 export const 旧版残留键 = ['生成前规划', '生成前规划超时秒', '记忆未就绪策略', '提前启动规划', '真实命运模式'] as const;
+/** 2026-11-30 已彻底移除的旧版「导演」子键（含十几 KB 旧头部填充文本），启动时顺手清理 */
+export const 旧版导演残留键 = ['破限', '头部填充', '头部填充文本', '防截断'] as const;
 
 /**
  * 「真实命运模式」并进档位的迁移(第二轮方案 7.1, 纯函数): 老值为 true 且档位 < 3 → 档位提到 3。
@@ -205,7 +233,9 @@ export function 清掉旧版残留键(): string[] {
     const 原始 = useHost().vars.get({ type: 'global' })?.[SETTINGS_KEY];
     if (!是普通对象(原始)) return [];
     const 命中 = 旧版残留键.filter(key => Object.prototype.hasOwnProperty.call(原始, key));
-    if (命中.length === 0) return [];
+    const 导演子 = 是普通对象(原始.导演) ? 原始.导演 : null;
+    const 命中导演 = 导演子 ? 旧版导演残留键.filter(key => Object.prototype.hasOwnProperty.call(导演子, key)) : [];
+    if (命中.length === 0 && 命中导演.length === 0) return [];
     const 新档 = 迁移真实命运(原始);
     useHost().vars.update(variables => {
       const 份 = variables[SETTINGS_KEY];
@@ -213,12 +243,15 @@ export function 清掉旧版残留键(): string[] {
         // 先迁移再删键: 删了旧键再迁移就丢了"用户开过真实命运"这个信息
         if (新档 !== null) 份.导演 = { ...(是普通对象(份.导演) ? 份.导演 : {}), 强度档位: 新档 };
         for (const key of 命中) delete 份[key];
+        if (是普通对象(份.导演)) {
+          for (const key of 命中导演) delete 份.导演[key];
+        }
       }
       return variables;
     }, { type: 'global' });
     if (新档 !== null) console.info(`[剧情导演] 「真实命运模式」已并进档位: 你之前开着它, 强度档位已提到第 ${新档} 档`);
     invalidateReadCache();
-    return 命中;
+    return [...命中, ...命中导演.map(key => `导演.${key}`)];
   } catch {
     return [];
   }

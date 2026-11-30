@@ -19,7 +19,7 @@ import './悬浮球界面';
  * 为什么要有: "发一条消息被调用多次"这类问题, 第一件事是确认**酒馆里跑的是哪一版**。
  * 控制台第一行的 `载入构建 xxx` 就是答案; 如果它和 dist 目录里的不一样, 说明导入的是旧文件。
  */
-export const 构建标记 = 'daoyan-2026-11-24-55d00365-P5C(冲突消失未归档报警)';
+export const 构建标记 = 'daoyan-2026-12-01-dbb268ab-P8k(势位与威望+防中点套娃+底层旧账翻篇+中文键别名)';
 
 setActivePinia(pinia);
 captureConsole();
@@ -61,6 +61,11 @@ async function handleMessageReceived(message_id: number) {
   const settings = getSettings();
   if (!settings.启用导演) return; // 总开关
   if (!settings.导演.自动接管) return;
+  // 楼层 #0 是角色卡开场白：进入新聊天或切换/重滑开场白时酒馆也会触发 MESSAGE_RECEIVED(0)，不自动推进
+  if (!Number.isFinite(message_id) || message_id <= 0) {
+    console.info('[剧情导演] 跳过开场白楼层(#0)的自动推进（如需从开场白初始化，可手动点击推进）');
+    return;
+  }
   // F 剧终停引擎: 剧终后自动路径整体跳过(不调引擎、不注入)
   if (useStateStore().data.已剧终) {
     console.info('[剧情导演] 已剧终, 自动路径整体跳过');
@@ -102,7 +107,7 @@ async function handleMessageReceived(message_id: number) {
   } catch {
     return;
   }
-  if (!latest || latest.role !== 'assistant' || latest.is_hidden) {
+  if (!latest || latest.message_id <= 0 || latest.role !== 'assistant' || latest.is_hidden) {
     // 诊断(2026-10-29): 这条日志专门用来抓"玩家一发消息就被推进"。
     // 正常情况下看到的应该是 role=user → 跳过; 若看到 role=assistant 而楼层是玩家楼, 才是真 bug。
     console.info(
@@ -255,9 +260,9 @@ $(() => {
     const 旧键 = 旧版残留键.filter(
       key => 原始 && Object.prototype.hasOwnProperty.call(原始, key),
     );
-    if (旧键.length > 0) {
-      const 已清 = 清掉旧版残留键();
-      console.info(`[剧情导演] 已清理旧版设置残留键: ${已清.join('、')}（不影响运行, 只是消除误导）`);
+    const 已清 = 清掉旧版残留键();
+    if (已清.length > 0) {
+      console.info(`[剧情导演] 已清理旧版设置残留键: ${已清.join('、')}（不影响运行, 只是消除误导与冗余体积）`);
     }
     // 只有"生成前规划"那几把键才说明可能跑着旧脚本; 真实命运模式只是被并进档位, 不值得报警
     if (旧键.some(key => key !== '真实命运模式')) {

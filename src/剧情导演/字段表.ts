@@ -86,6 +86,17 @@ const 章回层: 账本层定义 = {
     { 键: '收束起始场', 属性: '结构', 数值: true, 形状: '数字' },
     // 中点(2026-11-12): { 类型: '假胜利'|'假失败', 内容, 过了 } —— 由 账本数据 校验类型/布尔位
     { 键: '中点', 属性: '内容', 形状: '对象' },
+    /**
+     * 章契约（P7a，2026-11-26）。
+     *
+     * **这一行不加，契约落盘后下一轮读回就没了** —— 和 `收束起始场` 当年一模一样
+     * （真机快照原文 `收束起始场_存在 = false`，整段收束出口静默失效）。
+     * `daoyan-快照字段差集` 从结构上盯住这一类：schema 声明了而这里没列的字段，用例会红。
+     *
+     * 属性取 `内容`：契约里装的是**这一章要完成什么**（编排内容），不是结构计数。
+     * 形状 `对象`：嵌套结构不能被当成标量拍平（拍平会 `"[object Object]"`，那是静默损坏）。
+     */
+    { 键: '契约', 属性: '内容', 形状: '对象' },
   ],
   终态: 条目 => 条目.进度 === '已完结',
 };
@@ -228,6 +239,15 @@ const 命运层: 账本层定义 = {
     // 纠偏: 镜头外推进需要位置与**幕计数**(不是楼层号)
     { 键: '位置', 属性: '结构' },
     { 键: '最后推进幕', 属性: '结构', 数值: true, 形状: '数字' },
+    /**
+     * 登场场数（P7f）：这个角色在正文里真正出现过多少场。
+     *
+     * **这一行不加，登场场数落盘后下一轮读回就没了** —— 和 `收束起始场` 当年一模一样
+     * （真机快照 `收束起始场_存在 = false`，整段收束出口静默失效）。
+     * `daoyan-快照字段差集` 从结构上盯住这一类。
+     */
+    { 键: '登场场数', 属性: '结构', 数值: true, 形状: '数字' },
+    { 键: '立场裂缝', 属性: '内容', 形状: '对象' },
     { 键: '承诺与债务', 属性: '内容', 形状: '文本数组' },
     { 键: '已知事实引用', 属性: '内容', 形状: '文本数组' },
     { 键: '未竟计划', 属性: '内容', 形状: '文本数组' },
@@ -405,12 +425,32 @@ export function 取该出手的对手(账本: 导演账本, 当前幕: number): 
   return [...候选].sort((a, b) => 逾期(b) - 逾期(a) || String(a.名 ?? '').localeCompare(String(b.名 ?? '')))[0];
 }
 
+/** 将文本数组里的单个元素归一为可读文本（兼容模型误传对象，杜绝 "[object Object]" 数据损坏） */
+function 文本项转串(项: any): string {
+  if (项 === undefined || 项 === null) return '';
+  if (typeof 项 === 'string' || typeof 项 === 'number' || typeof 项 === 'boolean') {
+    const 文 = String(项).trim();
+    return 文 === '[object Object]' ? '' : 文;
+  }
+  if (typeof 项 === 'object' && !Array.isArray(项)) {
+    const 对象 = String(项.对方ID ?? 项.对象 ?? 项.角色 ?? 项.谁 ?? '').trim();
+    const 主文 = String(项.内容 ?? 项.事项 ?? 项.说明 ?? 项.标题 ?? 项.名 ?? '').trim();
+    if (主文) return 对象 ? `${对象}：${主文}` : 主文;
+    const 片段 = Object.values(项)
+      .filter(v => typeof v === 'string' || typeof v === 'number')
+      .map(v => String(v).trim())
+      .filter(v => v && v !== '[object Object]');
+    return 片段.join('：');
+  }
+  return '';
+}
+
 /** 规范化字符串数组(内容型: 只 trim 掉空项, 不裁条目、不裁字) */
 function 规范化文本数组(raw: any): string[] {
   if (raw === undefined || raw === null || raw === '') return [];
   const 列表 = Array.isArray(raw) ? raw : [raw];
   // 只做"去空 + 去重"; **不裁条目、不裁字**(2026-11-11: 条目数上限也取消了)
-  return [...new Set(列表.map(项 => String(项 ?? '').trim()).filter(项 => 项 !== ''))];
+  return [...new Set(列表.map(文本项转串).filter(项 => 项 !== ''))];
 }
 
 /** 规范化一个自由对象(保留全部键; 值为字符串的 trim, 不裁字) */
@@ -421,7 +461,7 @@ function 规范化对象(raw: any): any {
     if (值 === undefined || 值 === null) continue;
     if (Array.isArray(值)) out[键] = 规范化对象数组(值);
     else if (typeof 值 === 'object') out[键] = 规范化对象(值);
-    else if (typeof 值 === 'number') out[键] = 值;
+    else if (typeof 值 === 'number' || typeof 值 === 'boolean') out[键] = 值;
     else out[键] = String(值);
   }
   return Object.keys(out).length > 0 ? out : null;

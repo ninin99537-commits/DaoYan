@@ -11,9 +11,13 @@ import { getSettings } from './settings';
 import { toastWarning } from './toast';
 
 export function normalizeBaseUrl(url: string): string {
-  const trimmed = (url ?? '').trim().replace(/\/+$/, '');
+  const raw = (url ?? '').trim();
+  if (!raw) return '';
+  if (raw.endsWith('#')) return raw.slice(0, -1).trim().replace(/\/+$/, '');
+  const trimmed = raw.replace(/\/+$/, '');
   if (!trimmed) return '';
-  return /\/v\d+$/.test(trimmed) ? trimmed : `${trimmed}/v1`;
+  // 路径中已包含版本段（如 /v1、/v2/tokenplan/personal、/v1beta/openai、/api/v3）时不再强行补 /v1
+  return /\/v\d+(?:[a-z]+\d*)?(?:\/|$)/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
 }
 
 /** 脱敏接口地址(隐藏 token/key 查询参数) */
@@ -63,21 +67,55 @@ function 可读错误(status: number, bodyText: string): string {
   return `${status}: ${message || '未知错误'}`;
 }
 
-/** 从 OpenAI 兼容响应里取正文(兼容 content 为数组/纯文本等形态) */
+/** 从 OpenAI 兼容的 tool_calls 数组里尝试捞出 JSON 载荷（应对中转站或推理模型擅自把结果塞进工具调用参数的情况） */
+function 取工具调用载荷(toolCalls: any): string {
+  if (!Array.isArray(toolCalls) || toolCalls.length === 0) return '';
+  for (const call of toolCalls) {
+    const rawArgs = call?.function?.arguments ?? call?.arguments;
+    if (typeof rawArgs === 'string' && rawArgs.trim()) {
+      const trimmed = rawArgs.trim();
+      // 若参数形如 {"content": "{...}"} 或 {"json": "{...}"}，解一层把真实载荷交给解析层
+      try {
+        const obj = JSON.parse(trimmed);
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+          const 键们 = Object.keys(obj);
+          const 载荷键 = ['章回', '伏笔', '冲突', '弧线', '下一幕', '上一幕核验', '上一幕节拍', '角色命运'];
+          if (键们.length === 1 && !载荷键.includes(键们[0])) {
+            const 单值 = obj[键们[0]];
+            if (typeof 单值 === 'string' && 单值.trim().startsWith('{')) return 单值.trim();
+            if (单值 && typeof 单值 === 'object') return JSON.stringify(单值);
+          }
+        }
+      } catch {
+        // 原样交给后续 JSON/JSON5 解析层抢救
+      }
+      return trimmed;
+    }
+    if (rawArgs && typeof rawArgs === 'object') {
+      return JSON.stringify(rawArgs);
+    }
+  }
+  return '';
+}
+
+/** 从 OpenAI 兼容响应里取正文(兼容 content 为数组/纯文本及 tool_calls 载荷形态) */
 function 取正文(choice: any): string {
+  const toolPayload = 取工具调用载荷(choice?.message?.tool_calls);
   const content = choice?.message?.content;
-  if (typeof content === 'string' && content.length > 0) return content;
-  if (Array.isArray(content)) {
-    const parts = content
+  let text = '';
+  if (typeof content === 'string' && content.length > 0) text = content;
+  else if (Array.isArray(content)) {
+    text = content
       .map((part: any) => (typeof part === 'string' ? part : part?.text ?? part?.content ?? ''))
       .filter((part: string) => part.length > 0)
       .join('');
-    if (parts) return parts;
   }
-  if (typeof choice?.text === 'string' && choice.text.length > 0) return choice.text;
-  if (typeof choice?.message?.text === 'string' && choice.message.text.length > 0) return choice.message.text;
-  if (typeof choice?.message?.content_text === 'string' && choice.message.content_text.length > 0) return choice.message.content_text;
-  return '';
+  else if (typeof choice?.text === 'string' && choice.text.length > 0) text = choice.text;
+  else if (typeof choice?.message?.text === 'string' && choice.message.text.length > 0) text = choice.message.text;
+  else if (typeof choice?.message?.content_text === 'string' && choice.message.content_text.length > 0) text = choice.message.content_text;
+  // 若正文不含任何 JSON 对象且模型把结构塞进了 tool_calls，优先用 tool_calls 参数
+  if (toolPayload && !text.includes('{')) return toolPayload;
+  return text || toolPayload;
 }
 
 /** 空正文的诊断: 推理模型常把 max_tokens 全花在推理上, 这种情况要单独说清楚 */
@@ -240,7 +278,10 @@ export async function chatCompletion(messages: ChatMessage[], options: ChatOptio
       }),
       cancelBlocker,
     ]);
-    const content = typeof result === 'string' ? result : (result as { content?: string })?.content ?? '';
+    const rawContent = typeof result === 'string' ? result : (result as { content?: string })?.content ?? '';
+    const rawToolPayload =
+      typeof result === 'object' && result !== null ? 取工具调用载荷((result as { tool_calls?: any }).tool_calls) : '';
+    const content = rawToolPayload && !rawContent.includes('{') ? rawToolPayload : (rawContent || rawToolPayload);
     if (!content) {
       throw Error(`响应中没有找到有效的正文内容(${requestContext()})。可能是推理模型把最大输出Token用尽(无正文), 或模型不支持当前参数。请调大「最大输出Token」或更换模型后重试。`);
     }
@@ -316,6 +357,7 @@ async function 直连请求(p: {
       const decoder = new TextDecoder();
       let content = '';
       let reasoning = '';
+      const toolArgsByIndex = new Map<number, string>();
       let buffer = '';
       const 处理事件 = (事件文本: string) => {
         const 载荷 = 事件文本
@@ -330,6 +372,13 @@ async function 直连请求(p: {
           const delta = chunk?.choices?.[0]?.delta ?? {};
           if (typeof delta.content === 'string') content += delta.content;
           if (typeof delta.reasoning_content === 'string') reasoning += delta.reasoning_content;
+          if (Array.isArray(delta.tool_calls)) {
+            for (const tc of delta.tool_calls) {
+              const idx = Number(tc?.index) || 0;
+              const frag = typeof tc?.function?.arguments === 'string' ? tc.function.arguments : '';
+              if (frag) toolArgsByIndex.set(idx, (toolArgsByIndex.get(idx) ?? '') + frag);
+            }
+          }
         } catch {
           // 单个事件坏掉不影响后续读取; 最终没正文时下面统一报错
         }
@@ -352,6 +401,10 @@ async function 直连请求(p: {
       } catch (error) {
         return 翻译中断(error);
       }
+      const streamToolPayload = toolArgsByIndex.size > 0
+        ? 取工具调用载荷([...toolArgsByIndex.entries()].sort((a, b) => a[0] - b[0]).map(([, argumentsStr]) => ({ function: { arguments: argumentsStr } })))
+        : '';
+      if (streamToolPayload && !content.includes('{')) content = streamToolPayload;
       if (!content) {
         throw Error(
           reasoning.length > 0

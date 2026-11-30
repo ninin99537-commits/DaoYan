@@ -8,6 +8,41 @@
 // `update.ts` 只负责"调用 + 赋值"，不再自己拼对象。
 import type { 导演账本 } from './schema';
 
+/** 强度区间（两个写入点共用，**不许各写一份**） */
+export const 强度下限 = 1;
+export const 强度上限 = 10;
+
+/**
+ * **强度的唯一写入口径**（P7c ③，2026-11-26）。
+ *
+ * 为什么必须抽（复查在 P7b 终验指出）：强度原来有**两个写入点，语义已经不同**：
+ * ```
+ * 推进写回.ts:40   Math.max(0, Math.min(10, Number(强度)))   ← 可置任意值（D21 反制"设成 N"）
+ * update.ts:391    Math.max(1, Math.min(10, 原值 + 1))        ← P7b 的"世界加码 +1"
+ * ```
+ * 两处**都能改强度**，但一处是"设为"，一处是"加一"。这本身没问题（语义确实不同），
+ * 问题是**没有共同的边界定义**：下限一个 0 一个 1，将来改一处另一处不会跟。
+ *
+ * 现在：边界只有这一份，两种语义各给一个函数，都调它。
+ *
+ * @param 模式 `'设为'` = 直接置为某值（D21 反制）；`'加一'` = 在原值上 +1（世界加码）
+ */
+export function 写强度(
+  账本: 导演账本,
+  冲突名: string,
+  模式: '设为' | '加一',
+  值?: number,
+): boolean {
+  const 名 = String(冲突名 ?? '').trim();
+  if (!名) return false;
+  const 条 = (账本.冲突 ?? []).find(item => String(item?.名 ?? '').trim() === 名);
+  if (!条) return false;
+  const 原值 = Number((条 as any).强度) || 强度下限;
+  const 目标 = 模式 === '加一' ? 原值 + 1 : Number(值);
+  (条 as any).强度 = Math.max(强度下限, Math.min(强度上限, Number.isFinite(目标) ? 目标 : 强度下限));
+  return true;
+}
+
 /**
  * 把 `构造本幕指令` 的两个出参写回账本：**D21 计数器 + 反制强度**。
  *
@@ -35,8 +70,8 @@ export function 写回被改变计数(
         }
       : {}),
   };
+  // P7c ③：走单一写入口径（原来是内联的 `Math.max(0, Math.min(10, ...))`）
   for (const [名, 强度] of Object.entries(出参.强度更新 ?? {})) {
-    const 冲突条 = (账本.冲突 ?? []).find(item => item.名 === 名);
-    if (冲突条) 冲突条.强度 = Math.max(0, Math.min(10, Number(强度) || 0));
+    写强度(账本, 名, '设为', Number(强度));
   }
 }

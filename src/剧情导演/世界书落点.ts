@@ -76,6 +76,14 @@ export function 有账本事实(data: 导演账本): boolean {
     (data?.伏笔?.length ?? 0) > 0 ||
     (data?.弧线?.length ?? 0) > 0 ||
     (data?.角色命运?.length ?? 0) > 0 ||
+    (data?.两难困境?.length ?? 0) > 0 ||
+    (data?.倒计时?.length ?? 0) > 0 ||
+    (data?.认知错位?.length ?? 0) > 0 ||
+    (data?.因果债?.length ?? 0) > 0 ||
+    (data?.隐秘暴露?.length ?? 0) > 0 ||
+    (data?.诱惑交易?.length ?? 0) > 0 ||
+    (data?.局势退路?.length ?? 0) > 0 ||
+    (data?.势位与威望?.length ?? 0) > 0 ||
     String(data?.当前视角 ?? '').trim() !== '' ||
     String(data?.续演视角 ?? '').trim() !== ''
   );

@@ -10,8 +10,8 @@ import type { 导演账本, 本幕指令, 章回, 弧线, 冲突, 伏笔, 角色
 import { 节拍列表, 反转类型列表, 统计键列表, 空统计 } from './schema';
 import { 取层, 规范化条目, 是终态 } from './字段表';
 import { 空指标, 规范化指标 } from './指标';
-import { 规范化命运, 空历史档案 } from './账本数据';
-import { 规范化必演, 规范化知情核对 } from './引擎规则';
+import { 规范化命运, 规范化两难, 规范化倒计时, 规范化认知错位, 规范化因果债, 规范化隐秘暴露, 规范化诱惑交易, 规范化局势退路, 规范化势位与威望, 空历史档案 } from './账本数据';
+import { 规范化知情核对 } from './引擎规则';
 import { 规范化书纲 } from './书纲';
 import { DATA_VERSION } from './运行状态';
 
@@ -216,6 +216,86 @@ export const 账本字段表: 账本字段行[] = [
     键: '书纲',
     存: 账本 => (账本.书纲 ? 克隆(账本.书纲) : null),
     读回: 快照 => 规范化书纲(快照.书纲),
+  },
+  {
+    键: '两难困境',
+    存: 账本 => (Array.isArray(账本.两难困境) && 账本.两难困境.length > 0 ? 克隆(账本.两难困境) : undefined),
+    读回: 快照 => {
+      if (!Array.isArray(快照.两难困境) || 快照.两难困境.length === 0) return undefined;
+      const 列 = 快照.两难困境.map((x: any) => 规范化两难(x)).filter(Boolean);
+      return 列.length > 0 ? 列 : undefined;
+    },
+    进引擎: 账本 => Array.isArray(账本.两难困境) && 账本.两难困境.length > 0,
+  },
+  {
+    键: '倒计时',
+    存: 账本 => (Array.isArray(账本.倒计时) && 账本.倒计时.length > 0 ? 克隆(账本.倒计时) : undefined),
+    读回: 快照 => {
+      if (!Array.isArray(快照.倒计时) || 快照.倒计时.length === 0) return undefined;
+      const 列 = 快照.倒计时.map((x: any) => 规范化倒计时(x)).filter(Boolean);
+      return 列.length > 0 ? 列 : undefined;
+    },
+    进引擎: 账本 => Array.isArray(账本.倒计时) && 账本.倒计时.length > 0,
+  },
+  {
+    键: '认知错位',
+    存: 账本 => (Array.isArray(账本.认知错位) && 账本.认知错位.length > 0 ? 克隆(账本.认知错位) : undefined),
+    读回: 快照 => {
+      if (!Array.isArray(快照.认知错位) || 快照.认知错位.length === 0) return undefined;
+      const 列 = 快照.认知错位.map((x: any) => 规范化认知错位(x)).filter(Boolean);
+      return 列.length > 0 ? 列 : undefined;
+    },
+    进引擎: 账本 => Array.isArray(账本.认知错位) && 账本.认知错位.length > 0,
+  },
+  {
+    键: '因果债',
+    存: 账本 => (Array.isArray(账本.因果债) && 账本.因果债.length > 0 ? 克隆(账本.因果债) : undefined),
+    读回: 快照 => {
+      if (!Array.isArray(快照.因果债) || 快照.因果债.length === 0) return undefined;
+      const 列 = 快照.因果债.map((x: any) => 规范化因果债(x)).filter(Boolean);
+      return 列.length > 0 ? 列 : undefined;
+    },
+    进引擎: 账本 => Array.isArray(账本.因果债) && 账本.因果债.length > 0,
+  },
+  {
+    键: '隐秘暴露',
+    存: 账本 => (Array.isArray(账本.隐秘暴露) && 账本.隐秘暴露.length > 0 ? 克隆(账本.隐秘暴露) : undefined),
+    读回: 快照 => {
+      if (!Array.isArray(快照.隐秘暴露) || 快照.隐秘暴露.length === 0) return undefined;
+      const 列 = 快照.隐秘暴露.map((x: any) => 规范化隐秘暴露(x)).filter(Boolean);
+      return 列.length > 0 ? 列 : undefined;
+    },
+    进引擎: 账本 => Array.isArray(账本.隐秘暴露) && 账本.隐秘暴露.length > 0,
+  },
+  {
+    键: '诱惑交易',
+    存: 账本 => (Array.isArray(账本.诱惑交易) && 账本.诱惑交易.length > 0 ? 克隆(账本.诱惑交易) : undefined),
+    读回: 快照 => {
+      if (!Array.isArray(快照.诱惑交易) || 快照.诱惑交易.length === 0) return undefined;
+      const 列 = 快照.诱惑交易.map((x: any) => 规范化诱惑交易(x)).filter(Boolean);
+      return 列.length > 0 ? 列 : undefined;
+    },
+    进引擎: 账本 => Array.isArray(账本.诱惑交易) && 账本.诱惑交易.length > 0,
+  },
+  {
+    键: '局势退路',
+    存: 账本 => (Array.isArray(账本.局势退路) && 账本.局势退路.length > 0 ? 克隆(账本.局势退路) : undefined),
+    读回: 快照 => {
+      if (!Array.isArray(快照.局势退路) || 快照.局势退路.length === 0) return undefined;
+      const 列 = 快照.局势退路.map((x: any) => 规范化局势退路(x)).filter(Boolean);
+      return 列.length > 0 ? 列 : undefined;
+    },
+    进引擎: 账本 => Array.isArray(账本.局势退路) && 账本.局势退路.length > 0,
+  },
+  {
+    键: '势位与威望',
+    存: 账本 => (Array.isArray(账本.势位与威望) && 账本.势位与威望.length > 0 ? 克隆(账本.势位与威望) : undefined),
+    读回: 快照 => {
+      if (!Array.isArray(快照.势位与威望) || 快照.势位与威望.length === 0) return undefined;
+      const 列 = 快照.势位与威望.map((x: any) => 规范化势位与威望(x)).filter(Boolean);
+      return 列.length > 0 ? 列 : undefined;
+    },
+    进引擎: 账本 => Array.isArray(账本.势位与威望) && 账本.势位与威望.length > 0,
   },
   {
     键: '反转记录',
@@ -559,8 +639,48 @@ function 规范化章回(raw: any): 章回 | null {
     (条 as any).中点 = {
       类型: 中点.类型 === '假失败' ? '假失败' : '假胜利',
       内容: 中点内容,
-      过了: !!中点.过了,
+      过了: 中点.过了 === true || 中点.过了 === 'true',
     };
+  }
+  /**
+   * 章契约（P7a，2026-11-26）：与 `中点` 同一条纪律 —— **没有内容就不留空壳**。
+   *
+   * 不加这一段，`规范化条目` 会给所有老账本补一个 `"契约": null`
+   * （`形状: '对象'` 缺席时它给 `null`，不是 `undefined`），
+   * `daoyan-snapshot` 的「章回读回一致」当场红 —— 而且红得对：
+   * 那是给每一份老账本凭空加了一个它没有的键。
+   *
+   * 判据：预计场数 > 0 **或** 义务非空 ⇒ 留；否则删。
+   * 只看预计场数不够 —— 导演可能先立义务后补场数（或反过来）。
+   */
+  const 契约 = (条 as any).契约;
+  if (!契约 || typeof 契约 !== 'object') {
+    delete (条 as any).契约;
+  } else {
+    const 义务们 = Array.isArray(契约.义务) ? 契约.义务.filter((x: any) => x && typeof x === 'object') : [];
+    const 场数 = Number(契约.预计场数) || 0;
+    if (义务们.length === 0 && 场数 <= 0) {
+      delete (条 as any).契约;
+    } else {
+      (条 as any).契约 = {
+        预计场数: 场数,
+        章调: String(契约.章调 ?? '').trim(),
+        波形: ['蓄势', '转折', '收势'].includes(String(契约.波形)) ? 契约.波形 : undefined,
+        义务: 义务们.map((义务: any) => ({
+          维度: ['伏笔', '命运', '冲突', '两难'].includes(String(义务.维度)) ? 义务.维度 : '伏笔',
+          目标引用: String(义务.目标引用 ?? '').trim(),
+          窗口: {
+            最早层: Number(义务.窗口?.最早层) || 0,
+            最晚层: Number(义务.窗口?.最晚层) || 0,
+          },
+          状态: ['顺延中', '已达成', '已撤下'].includes(String(义务.状态)) ? 义务.状态 : '顺延中',
+          ...(Number(义务.窗口开启章) > 0 ? { 窗口开启章: Number(义务.窗口开启章) } : {}),
+          ...(Number(义务.首次入选章) > 0 ? { 首次入选章: Number(义务.首次入选章) } : {}),
+          ...(Number(义务.落空章数) > 0 ? { 落空章数: Number(义务.落空章数) } : {}),
+        })),
+      };
+      if (!(条 as any).契约.波形) delete (条 as any).契约.波形;
+    }
   }
   return 条;
 }
@@ -648,16 +768,17 @@ function 规范化指令(raw: any): 本幕指令 | null {
     本幕揭示: 文本数组(raw.本幕揭示),
     必须保留: 文本数组(raw.必须保留),
     ...(Array.isArray(raw.前情) && raw.前情.length > 0 ? { 前情: 文本数组(raw.前情) } : {}),
-    // 2026-11-13 P2 2.5 往返修复（需求方实测）: `规范化必演('无')` 返回 null（那是**正确**的，
+    // 2026-11-13 P2 2.5 往返修复（需求方实测）: 规范化时 `'无'` 返回 null（那是**正确**的，
     // 它是给"有事件"用的），但这里把它当成"没内容 → 不写这个键"，于是 '无' 整条消失、
     // 读回变成 undefined → 提醒照响 —— 改动单轮对、跨轮失效。
     // 所以三态要**原样保住**；但也**不许**写成 `必演: raw.必演 ?? null`（那会把脏值原样带进账本，
-    // 绕过 规范化必演 的五个字段补全）。
-    ...(raw.必演 === '无'
-      ? { 必演: '无' }
-      : 规范化必演(raw.必演)
-        ? { 必演: 规范化必演(raw.必演) }
-        : {}),
+    // 绕过规范化层的五个字段补全）。
+    //
+    // ⚠ **P7c 3a：`规范化必演` 已删（必演链作废）** —— 这里不再规范化，只做"有就原样带、没有就不写"。
+    // 理由：必演不再由代码产出（`构造本幕指令` 的 `必演: null`），但**老存档里还有**，
+    // 读回时不能把它丢掉（否则 `账本数据` 的 D21/证据回查会读到 undefined，判"没写"）。
+    // 这是**迁移保真**，不是"还在用必演"—— 老存档演完那一轮之后就不会再有新的了。
+    ...(raw.必演 === '无' ? { 必演: '无' } : raw.必演 ? { 必演: raw.必演 } : {}),
     // 知情自查是模型写的话, 只在"重载快照后还看得见"这件事上有用; 丢了不会放宽任何规则
     ...(规范化知情核对(raw.知情核对).length > 0 ? { 知情核对: 规范化知情核对(raw.知情核对) } : {}),
   };

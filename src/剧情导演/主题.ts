@@ -1,9 +1,16 @@
 // 剧情导演 · 配色 / 几何 / 层序的唯一来源。
-// 面板 CSS 变量由 取根变量() 生成(视图绑在 .dj-root 内联样式上); 弹窗配色由 取弹窗配色() 生成;
-// 球直径与层序各一处。样式表只写 var(...), 值对不上会被 tests 抓住。
+//
+// 视觉方向「剧场暗房 · Rehearsal Slate」：
+//   - 暗色：暖炭黑片场监视台（#131317 / #1a1a20 / #22222a）+ 柔和暖白正文（#f0ede6）+
+//           片场朱红强调（#d95d4c，仅用于必演、录制、主操作与危险态）+ 暖琥珀预警 + 松石绿运行态；
+//   - 亮色：暖素白片场手记（#f4f1ea / #fbfaf7 / #eeeae1）+ 深炭墨正文（#1f1e1c）+ 压暗朱红（#c24636）；
+//   - 排版：衬线管章回标题与大号数字（--dj-serif）、无衬线管正文与控件（--dj-body）、等宽管场次/楼层/代码（--dj-num）。
+//
+// 面板 CSS 变量由 取根变量() 生成（视图绑在 .dj-root 内联样式上）；
+// 弹窗与气泡配色由 取弹窗配色() 生成；球直径与层序各只写这一处。
 export type 主题模式 = 'dark' | 'light';
 
-/** 悬浮球直径(px): 球宽高、锚点偏移、外层 iframe 尺寸、弹条贴球定位都用它 */
+/** 悬浮球直径(px): 球宽高、锚点偏移、外层 iframe 尺寸、弹条贴球定位都用它（保持 40px 兼容悬浮球收纳插件） */
 export const 悬浮球直径 = 40;
 
 export const 层序 = {
@@ -24,98 +31,153 @@ export const 层序变量: Record<'面板根' | '球' | '面板', string> = {
 
 /**
  * 面板 token: 键 → 值; CSS 变量名 = `--dj-` + 驼峰转短横线。
- *
- * **风格 B「剧本批注」**(2026-10-07, 规范源码 `docs/mockups/剧情导演-风格对比.html` 的 `.sB` 块):
- *  - 底色是**暖墨灰纸**(hue 60–75), 不再是冷灰(hue 270) —— 灰糊不成体系是改版起因;
- *  - **只允许一处高饱和**: 朱红(`accent`/`seal`, 编剧的红笔)。其余全是"纸与墨"的浓淡;
- *  - **语义色分工**(以前 `seal` 一词到底, 现在拆开): 危险/剧终/数据异常 = `seal`,
- *    警告/强度 = `gold`, 成功/已执行 = `good`, 离线/冷启动 = `inkFaint`;
- *  - **层次靠边线与留白**, 不靠阴影与圆角(圆角一律 2px), `shadow` 只留一层。
- *  新增四令牌(dsh 2026-10-07 追加授权): `body` 正文字体栈、`num` 等宽数字(数字容器必须 `font-variant-numeric: tabular-nums`)、
-*    `inkStrong`(最强文字: 标题与指标数字)与 `inkGhost`(最弱文字: 标签与空态)—— B 稿的墨色层次靠这五档拉开。
- *  ⚠️ 视图里的 `var(--dj-*)` 靠键名绑定 —— **改值可以, 改键名不行**(会静默失联, 测试抓的是"用到的变量都有定义")。
+ * 两套主题键名严格一致（由 TypeScript Record<主题Token, string> 强制校验）。
  */
 export const 深色 = {
-  accent: 'oklch(0.55 0.16 28)',
-  accentStrong: 'oklch(0.62 0.17 28)',
-  accentDeep: 'oklch(0.45 0.14 28)',
-  onAccent: 'oklch(0.97 0.01 60)',
-  seal: 'oklch(0.58 0.19 28)',
-  ink: 'oklch(0.9 0.012 75)',
-  inkStrong: 'oklch(0.94 0.012 75)',
-  inkGhost: 'oklch(0.47 0.012 65)',
-  inkDim: 'oklch(0.72 0.014 75)',
-  inkFaint: 'oklch(0.58 0.014 75)',
-  bg: 'oklch(0.17 0.008 60)',
-  panel: 'oklch(0.21 0.009 60)',
-  raise: 'oklch(0.24 0.01 60)',
-  hover: 'oklch(0.28 0.011 60)',
-  line: 'oklch(0.3 0.01 60)',
-  lineStrong: 'oklch(0.4 0.012 60)',
-  gold: 'oklch(0.74 0.1 85)',
-  good: 'oklch(0.7 0.09 148)',
-  shadow: '0 22px 50px rgba(0, 0, 0, 0.6)',
-  /* ---- 方向 A「排练厅手稿」的材质(纸纹/高光)与自绘控件层令牌(dsh 规格 §1.4-20 点名要的新增控件令牌) ---- */
-  paper: 'repeating-linear-gradient(180deg, oklch(0.99 0 0 / 0.014) 0 1px, transparent 1px 4px)',
-  sheen: 'radial-gradient(120% 120% at 32% 24%, oklch(0.99 0 0 / 0.14), oklch(0 0 0 / 0) 44%, oklch(0 0 0 / 0) 62%)',
-  ctlTrack: 'oklch(0.28 0.01 62)',
-  ctlFill: 'oklch(0.58 0.19 28)',
-  ctlKnob: 'oklch(0.93 0.012 75)',
-  ctlOn: 'oklch(0.34 0.07 28)',
-  ctlOff: 'oklch(0.26 0.009 62)',
-  focus: 'oklch(0.62 0.17 28)',
-  listBg: 'oklch(0.245 0.011 62)',
-  radius: '2px',
+  // 主强调与录制/必演/危险朱红（accent 用于实心按钮底满足 AA ≥5.1:1；seal/accentStrong 用于暗底文字与描边 ≥5.6:1）
+  accent: '#b94435',
+  accentStrong: '#a2392b',
+  accentDeep: '#943124',
+  accentSoft: 'rgba(234, 118, 103, 0.14)',
+  accentLine: 'rgba(234, 118, 103, 0.40)',
+  onAccent: '#fffaf7',
+  seal: '#ea7667',
+  sealSoft: 'rgba(234, 118, 103, 0.14)',
+  sealLine: 'rgba(234, 118, 103, 0.38)',
+
+  // 语义色：暖琥珀预警 / 松石绿运行
+  gold: '#e4b15b',
+  goldSoft: 'rgba(228, 177, 91, 0.14)',
+  goldLine: 'rgba(228, 177, 91, 0.38)',
+  good: '#64c49c',
+  goodSoft: 'rgba(100, 196, 156, 0.14)',
+  goodLine: 'rgba(100, 196, 156, 0.36)',
+
+  // 五档暖炭墨文字（全部满足 WCAG AA ≥4.5:1，包括占位与空态）
+  inkStrong: '#f7f4ed',
+  ink: '#e8e4dc',
+  inkDim: '#b4afa7',
+  inkFaint: '#9e9990',
+  inkGhost: '#918c83',
+
+  // 四档暗房层级表面（无纸纹噪点，靠明度阶梯与 1px 细线区分）
+  bg: '#111115',
+  panel: '#15151a',
+  panelTop: '#1a1a20',
+  raise: '#1c1c23',
+  hover: '#25252e',
+  field: '#101014',
+  listBg: '#1e1e26',
+
+  // 结构线与微弱内高光
+  line: 'rgba(244, 238, 228, 0.09)',
+  lineStrong: 'rgba(244, 238, 228, 0.18)',
+  innerGlow: 'rgba(255, 250, 242, 0.06)',
+
+  // 球体材质与场记标尺纹理
+  orbBg: 'radial-gradient(circle at 30% 24%, #2c2c36 0%, #17171d 76%)',
+  orbShadow: 'inset 0 1px 0 rgba(255, 250, 242, 0.16), inset 0 -6px 12px rgba(0, 0, 0, 0.45)',
+  slateStripe: 'repeating-linear-gradient(-45deg, rgba(244, 238, 228, 0.16) 0 8px, transparent 8px 18px)',
+  paper: 'none',
+  sheen: 'radial-gradient(120% 120% at 30% 22%, rgba(255, 250, 242, 0.14), rgba(255, 250, 242, 0) 56%)',
+
+  // 自绘控件层令牌
+  ctlTrack: '#2b2b34',
+  ctlFill: '#ea7667',
+  ctlKnob: '#faf7f0',
+  ctlOn: 'rgba(234, 118, 103, 0.22)',
+  ctlOff: '#272730',
+  focus: '#ea7667',
+
+  // 投影（挂在父文档独立阴影层）
+  shadow: '0 28px 72px rgba(0, 0, 0, 0.62)',
+
+  // 圆角体系与 4px 栅格间距
+  radius: '8px',
+  radiusSm: '6px',
+  radiusMd: '11px',
+  radiusLg: '15px',
+  radiusPill: '999px',
   s1: '4px',
   s2: '8px',
   s3: '12px',
   s4: '16px',
   s6: '24px',
-  serif: "'Source Han Serif SC', 'Noto Serif SC', 'SimSun', serif",
-  body: "'Segoe UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif",
-  num: "ui-monospace, 'Cascadia Mono', Consolas, monospace",
+
+  // 本地三字栈
+  serif: "'Source Han Serif SC', 'Noto Serif SC', 'STZhongsong', 'Songti SC', Georgia, serif",
+  body: "'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Segoe UI', system-ui, -apple-system, sans-serif",
+  num: "ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace",
 };
+
 export type 主题Token = keyof typeof 深色;
 
-/** 白天: 同色相(hue 60–75)降饱和提亮 —— 不留旧冷灰; 朱红略压暗以压住白底上的对比 */
+/** 白天主题：暖素白片场手记，所有实心底/状态字均做对比度校正（≥4.5:1） */
 export const 白天: Record<主题Token, string> = {
-  accent: 'oklch(0.5 0.18 28)',
-  accentStrong: 'oklch(0.44 0.17 28)',
-  accentDeep: 'oklch(0.6 0.15 28)',
-  onAccent: 'oklch(0.98 0.01 60)',
-  seal: 'oklch(0.52 0.18 28)',
-  ink: 'oklch(0.26 0.012 60)',
-  inkStrong: 'oklch(0.2 0.012 60)',
-  inkGhost: 'oklch(0.66 0.01 75)',
-  inkDim: 'oklch(0.42 0.014 60)',
-  inkFaint: 'oklch(0.55 0.014 75)',
-  bg: 'oklch(0.95 0.008 75)',
-  panel: 'oklch(0.975 0.006 75)',
-  raise: 'oklch(0.945 0.008 75)',
-  hover: 'oklch(0.91 0.01 75)',
-  line: 'oklch(0.86 0.01 75)',
-  lineStrong: 'oklch(0.74 0.012 75)',
-  gold: 'oklch(0.55 0.1 85)',
-  good: 'oklch(0.5 0.09 148)',
-  shadow: '0 18px 40px rgba(0, 0, 0, 0.18)',
-  paper: 'repeating-linear-gradient(180deg, oklch(0.2 0 0 / 0.035) 0 1px, transparent 1px 4px)',
-  sheen: 'radial-gradient(120% 120% at 32% 24%, oklch(1 0 0 / 0.9), oklch(1 0 0 / 0.2) 44%, oklch(1 0 0 / 0) 62%)',
-  ctlTrack: 'oklch(0.88 0.01 75)',
-  ctlFill: 'oklch(0.52 0.18 28)',
-  ctlKnob: 'oklch(0.99 0.004 75)',
-  ctlOn: 'oklch(0.9 0.05 28)',
-  ctlOff: 'oklch(0.9 0.008 75)',
-  focus: 'oklch(0.5 0.18 28)',
-  listBg: 'oklch(0.985 0.005 75)',
-  radius: '2px',
+  accent: '#b83f30',
+  accentStrong: '#9f3326',
+  accentDeep: '#cc4e3e',
+  accentSoft: 'rgba(184, 63, 48, 0.10)',
+  accentLine: 'rgba(184, 63, 48, 0.34)',
+  onAccent: '#fffaf7',
+  seal: '#b83f30',
+  sealSoft: 'rgba(184, 63, 48, 0.10)',
+  sealLine: 'rgba(184, 63, 48, 0.34)',
+
+  gold: '#8a5c12',
+  goldSoft: 'rgba(138, 92, 18, 0.11)',
+  goldLine: 'rgba(138, 92, 18, 0.34)',
+  good: '#237253',
+  goodSoft: 'rgba(35, 114, 83, 0.11)',
+  goodLine: 'rgba(35, 114, 83, 0.32)',
+
+  inkStrong: '#191816',
+  ink: '#2b2926',
+  inkDim: '#524e47',
+  inkFaint: '#5f5b53',
+  inkGhost: '#666159',
+
+  bg: '#efece5',
+  panel: '#f9f8f4',
+  panelTop: '#f3f0e9',
+  raise: '#ffffff',
+  hover: '#eae6dd',
+  field: '#ffffff',
+  listBg: '#ffffff',
+
+  line: 'rgba(32, 28, 22, 0.10)',
+  lineStrong: 'rgba(32, 28, 22, 0.20)',
+  innerGlow: 'rgba(255, 255, 255, 0.88)',
+
+  orbBg: 'radial-gradient(circle at 30% 24%, #ffffff 0%, #ebe6dc 78%)',
+  orbShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -4px 10px rgba(32, 28, 22, 0.08)',
+  slateStripe: 'repeating-linear-gradient(-45deg, rgba(32, 28, 22, 0.12) 0 8px, transparent 8px 18px)',
+  paper: 'none',
+  sheen: 'radial-gradient(120% 120% at 30% 22%, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0) 56%)',
+
+  ctlTrack: '#ded9ce',
+  ctlFill: '#b83f30',
+  ctlKnob: '#ffffff',
+  ctlOn: 'rgba(184, 63, 48, 0.18)',
+  ctlOff: '#e2ddd2',
+  focus: '#b83f30',
+
+  shadow: '0 22px 54px rgba(28, 24, 18, 0.18)',
+
+  radius: '8px',
+  radiusSm: '6px',
+  radiusMd: '11px',
+  radiusLg: '15px',
+  radiusPill: '999px',
   s1: '4px',
   s2: '8px',
   s3: '12px',
   s4: '16px',
   s6: '24px',
-  serif: "'Source Han Serif SC', 'Noto Serif SC', 'SimSun', serif",
-  body: "'Segoe UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif",
-  num: "ui-monospace, 'Cascadia Mono', Consolas, monospace",
+
+  serif: 深色.serif,
+  body: 深色.body,
+  num: 深色.num,
 };
 
 export const 主题表: Record<主题模式, Record<主题Token, string>> = { dark: 深色, light: 白天 };
@@ -141,18 +203,18 @@ export const 弹窗变量: Record<keyof 弹窗配色, string> = {
 };
 
 const 弹窗专有: Record<主题模式, { errorBg: string; errorText: string }> = {
-  dark: { errorBg: '#2a1413', errorText: '#ffe3de' },
-  light: { errorBg: '#fbe9e7', errorText: '#8c3125' },
+  dark: { errorBg: '#261718', errorText: '#ffe2dd' },
+  light: { errorBg: '#fcf0ee', errorText: '#8c2c20' },
 };
 
 export function 取弹窗配色(mode: 主题模式): 弹窗配色 {
   const token = 主题表[mode] ?? 深色;
   const 专有 = 弹窗专有[mode] ?? 弹窗专有.dark;
   return {
-    bg: token.panel,
+    bg: token.panelTop,
     border: token.lineStrong,
     text: token.ink,
-    accent: token.seal,
+    accent: token.accent,
     errorBg: 专有.errorBg,
     errorBorder: token.seal,
     errorText: 专有.errorText,
