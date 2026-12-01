@@ -696,13 +696,23 @@ function 规范化历史档案(raw: any): 历史档案 {
   const 冲突列表 = Array.isArray(raw.冲突) ? raw.冲突.filter(Boolean).map((x: any) => 规范化条目<冲突>(取层('冲突'), x)) : [];
   const 弧线列表 = Array.isArray(raw.弧线) ? raw.弧线.filter(Boolean).map((x: any) => 规范化条目<弧线>(取层('弧线'), x)) : [];
   const 章回列表 = Array.isArray(raw.章回) ? raw.章回.filter(Boolean).map(规范化章回).filter((x: 章回 | null): x is 章回 => !!x) : [];
+  const 命运列表 = Array.isArray(raw.角色命运)
+    ? raw.角色命运.filter(Boolean).map((x: any) => 规范化命运(x)).filter((x: 角色命运) => !!x.角色ID)
+    : [];
   const 记录 = Array.isArray(raw.归档记录)
     ? raw.归档记录
         .filter((x: any) => x && typeof x === 'object')
         .map((x: any) => ({ 类型: String(x.类型 ?? ''), 名称: String(x.名称 ?? ''), 楼层: Number(x.楼层) || 0, 原因: String(x.原因 ?? '') }))
         .slice(-200)
     : [];
-  return { 伏笔: 伏笔列表, 冲突: 冲突列表, 弧线: 弧线列表, 章回: 章回列表, 归档记录: 记录 };
+  return {
+    伏笔: 伏笔列表,
+    冲突: 冲突列表,
+    弧线: 弧线列表,
+    章回: 章回列表,
+    ...(命运列表.length > 0 ? { 角色命运: 命运列表 } : {}),
+    归档记录: 记录,
+  };
 }
 
 /** 待读队列迁移: 老账本没有 → 空数组。**不裁条目**(队列长度是调度, 不是上限) */

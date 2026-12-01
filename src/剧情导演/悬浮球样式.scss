@@ -978,6 +978,25 @@ svg.dj-mark {
 .dj-note-calm-row {
   margin-top: var(--dj-s2);
 }
+.dj-fate-ops {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dj-s1);
+  flex-shrink: 0;
+}
+.dj-rename-row {
+  width: 100%;
+  margin-top: var(--dj-s1);
+}
+.dj-rel-line {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--dj-s2);
+  margin: 2px 0;
+}
 
 /* ---------------------------------------------------------------- 表单与反馈块 */
 .dj-field {

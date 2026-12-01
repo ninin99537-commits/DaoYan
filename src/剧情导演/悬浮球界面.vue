@@ -654,22 +654,49 @@
             <p v-if="!(账本.弧线 || []).length" class="dj-empty">还没有角色弧线。</p>
           </div>
 
-          <!-- 阶段 B: 角色命运册(只读展示) —— 不可逆状态是硬约束, 面板要能看见它, 否则"为什么这一幕不许死者出场"无从核对 -->
+          <!-- 阶段 B: 角色命运册 —— 不可逆状态是硬约束, 面板支持改名同步、淡出过客收档与清理过客关系 -->
           <div class="dj-card">
-            <div class="dj-card-h">角色命运册</div>
-            <p class="dj-hint">死亡、离场、永久后果与未解矛盾会约束后续每一幕，不会因为弧线闭环而消失。点「保护」把这个人加进保护名单。</p>
+            <div class="dj-card-h">
+              角色命运册
+              <span class="k">· 活跃 {{ (账本.角色命运 || []).length }} 人<template v-if="(账本.历史档案?.角色命运 || []).length">（已收档 {{ (账本.历史档案?.角色命运 || []).length }} 名过客）</template></span>
+            </div>
+            <p class="dj-hint">死亡、离场、永久后果与未解矛盾会约束后续每一幕，不会因为弧线闭环而消失。角色揭露真名可点「改名」全账本同步，过客可点「收档」或删掉已两讫的关系。</p>
             <div v-for="m in 账本.角色命运 || []" :key="m.角色ID" class="dj-row dj-fate" :class="命运状态类(m.状态)">
               <b>{{ m.角色ID }}</b>
               <span class="dj-tag dj-fate-st">{{ m.状态 }}</span>
               <span v-if="m.登场场数" class="dj-muted">登场 {{ m.登场场数 }} 场</span>
               <span v-if="m.位置" class="dj-muted">{{ m.位置 }}</span>
-              <button
-                class="dj-mini dj-protect"
-                :class="{ on: 受保护(m.角色ID) }"
-                :aria-pressed="受保护(m.角色ID)"
-                :title="受保护(m.角色ID) ? '在保护名单里：不会死、不会离开。点一下移出' : '加入保护名单：之后不会死、不会离开'"
-                @click="切保护(m.角色ID)"
-              >{{ 受保护(m.角色ID) ? '保护中' : '保护' }}</button>
+              <span class="dj-fate-ops">
+                <button
+                  class="dj-mini dj-mini-flat"
+                  title="修改角色名并全账本同步（如 沈丫头 → 沈小满；目标已存在时自动合并）"
+                  @click="开始改角色名(m.角色ID)"
+                >改名</button>
+                <button
+                  v-if="m.状态 === '活跃' && m.角色ID !== 账本.当前视角"
+                  class="dj-mini dj-mini-flat"
+                  title="将已淡出的过客移入历史档案（不删数据，重出场可自动恢复）"
+                  @click="收档角色(m.角色ID)"
+                >收档</button>
+                <button
+                  class="dj-mini dj-mini-flat dj-protect"
+                  :class="{ on: 受保护(m.角色ID) }"
+                  :aria-pressed="受保护(m.角色ID)"
+                  :title="受保护(m.角色ID) ? '在保护名单里：不会死、不会离开。点一下移出' : '加入保护名单：之后不会死、不会离开'"
+                  @click="切保护(m.角色ID)"
+                >{{ 受保护(m.角色ID) ? '保护中' : '保护' }}</button>
+              </span>
+              <div v-if="正在改名角色 === m.角色ID" class="dj-inline dj-rename-row">
+                <input
+                  v-model="新角色名输入"
+                  class="dj-input"
+                  placeholder="输入新真名（如：沈小满），将全账本同步并合并"
+                  @keyup.enter="确认改角色名(m.角色ID)"
+                  @keyup.esc="正在改名角色 = ''"
+                />
+                <button class="dj-btn" @click="确认改角色名(m.角色ID)">确认改名</button>
+                <button class="dj-mini dj-mini-flat" @click="正在改名角色 = ''">取消</button>
+              </div>
               <p class="dj-p">
                 独立目标：{{ (m.独立目标 || []).join('；') || '—' }}
                 <!-- 持久后果以结构化字段为准(带状态); 老账本只有字符串「永久后果」时才退回显示它 -->
@@ -723,7 +750,10 @@
                   <template v-else>表面：{{ m.立场裂缝.表面立场 || '—' }}｜掣肘：{{ m.立场裂缝.暗中掣肘 || '—' }}｜倒戈条件：{{ m.立场裂缝.倒戈条件 || '—' }}</template>
                 </p>
               </div>
-              <p v-for="r in m.当前关系 || []" :key="r.对方ID" class="dj-muted">与 {{ r.对方ID }}：{{ r.关系 }}<template v-if="r.未解矛盾">（矛盾未解：{{ r.未解矛盾 }}）</template></p>
+              <div v-for="r in m.当前关系 || []" :key="r.对方ID" class="dj-rel-line dj-muted">
+                <span>与 {{ r.对方ID }}：{{ r.关系 }}<template v-if="r.未解矛盾">（矛盾未解：{{ r.未解矛盾 }}）</template></span>
+                <button class="dj-mini dj-mini-flat" title="移除这条已作别/两讫的关系" @click="删关系(m.角色ID, r.对方ID)">删</button>
+              </div>
             </div>
             <p v-if="!(账本.角色命运 || []).length" class="dj-empty">还没有人物记录。有人受伤、离开或死亡时会记在这里。</p>
           </div>
@@ -1885,6 +1915,39 @@ function 切保护(id: string) {
   const i = 名单.indexOf(id);
   if (i >= 0) 名单.splice(i, 1);
   else 名单.push(id);
+}
+// P8m：角色改名同步 / 过客收档 / 移除过客关系
+const 正在改名角色 = ref('');
+const 新角色名输入 = ref('');
+function 开始改角色名(旧名: string) {
+  if (正在改名角色.value === 旧名) {
+    正在改名角色.value = '';
+    return;
+  }
+  正在改名角色.value = 旧名;
+  新角色名输入.value = 旧名;
+}
+function 确认改角色名(旧名: string) {
+  const 新名 = 新角色名输入.value.trim();
+  if (!新名 || 新名 === 旧名) {
+    正在改名角色.value = '';
+    return;
+  }
+  if (命令.重命名角色(旧名, 新名)) {
+    toastSuccess(`已将「${旧名}」改为「${新名}」并全账本同步`, '剧情导演');
+    正在改名角色.value = '';
+    新角色名输入.value = '';
+  }
+}
+function 收档角色(id: string) {
+  if (命令.归档角色命运(id)) {
+    toastSuccess(`已将「${id}」收进历史档案`, '剧情导演');
+  }
+}
+function 删关系(角色ID: string, 对方ID: string) {
+  if (命令.删除角色关系(角色ID, 对方ID)) {
+    toastSuccess(`已移除「${角色ID}」与「${对方ID}」的关系`, '剧情导演');
+  }
 }
 /** 人物卡状态色: 死亡 = seal, 离开/失踪 = 淡, 受伤 = gold */
 const 命运状态类 = (状态: string) =>

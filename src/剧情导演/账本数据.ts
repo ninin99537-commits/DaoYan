@@ -121,6 +121,10 @@ export const 读者领先上限 = 12;
 export const 代价保留条数 = 40;
 /** 已知事实引用: 只增不清, 保留最近这么多条 */
 export const 已知事实上限 = 40;
+/** 活跃角色命运册软上限（P8m）：超出时只自动归档无持久后果/无矛盾/无债务/无裂缝的淡出过客，绝不删核心或死亡/离场角色 */
+export const 活跃命运上限 = 18;
+/** 单人当前关系上限（P8m）：超出时保留所有含未解矛盾的关系，优先淘汰未入命运册的一次性过客关系 */
+export const 单人关系上限 = 10;
 
 /**
  * 命运状态证据算不算"给了"(2026-11-01 修正):
@@ -193,6 +197,223 @@ function 并入档案<T extends Record<string, any>>(目标: T[], 条目: T[], �
  *
  * @returns 是否真的动过(编号不存在 = false)
  */
+/**
+ * P8m：合并两条命运记录（用于「改名合并」—— 如「沈丫头」揭露真名「沈小满」且两边都已入册时，把旧称并入真名，不丢历史）。
+ */
+function 合并两条命运(主: 角色命运, 并: 角色命运): 角色命运 {
+  const 去重串 = (a?: string[], b?: string[]) => [...new Set([...(a ?? []), ...(b ?? [])].map(x => String(x ?? '').trim()).filter(Boolean))];
+  const 持久并 = new Map<string, 持久后果>();
+  for (const 项 of [...(并.持久后果 ?? []), ...(主.持久后果 ?? [])]) {
+    if (!项) continue;
+    const k = String(项.ID || 项.内容 || '').trim();
+    if (k) 持久并.set(k, 项);
+  }
+  const 关系合并 = 合并关系(并.当前关系, 主.当前关系, 0).filter(r => String(r?.对方ID ?? '').trim() !== 主.角色ID);
+  const 状态优先: Record<string, number> = { 死亡: 5, 失踪: 4, 离开: 3, 受伤: 2, 活跃: 1 };
+  const 主更重 = (状态优先[主.状态] ?? 0) >= (状态优先[并.状态] ?? 0);
+  return {
+    ...并,
+    ...主,
+    角色ID: 主.角色ID,
+    状态: 主更重 ? 主.状态 : 并.状态,
+    状态证据: (主.状态证据 ?? []).length > 0 ? 主.状态证据 : (并.状态证据 ?? []),
+    状态历史: [...(并.状态历史 ?? []), ...(主.状态历史 ?? [])],
+    位置: String(主.位置 ?? '').trim() || String(并.位置 ?? '').trim(),
+    独立目标: 去重串(并.独立目标, 主.独立目标),
+    当前关系: 关系合并,
+    永久后果: 去重串(并.永久后果, 主.永久后果),
+    持久后果: [...持久并.values()],
+    承诺与债务: 去重串(并.承诺与债务, 主.承诺与债务),
+    已知事实引用: 去重串(并.已知事实引用, 主.已知事实引用).slice(-已知事实上限),
+    未竟计划: 去重串(并.未竟计划, 主.未竟计划),
+    最后变化: 主.最后变化 ?? 并.最后变化 ?? null,
+    最后变化楼层: Math.max(Number(主.最后变化楼层) || 0, Number(并.最后变化楼层) || 0),
+    最后推进幕: Math.max(Number(主.最后推进幕) || 0, Number(并.最后推进幕) || 0),
+    登场场数: (Number(主.登场场数) || 0) + (Number(并.登场场数) || 0),
+    立场裂缝: 主.立场裂缝 ?? 并.立场裂缝 ?? undefined,
+  };
+}
+
+/**
+ * P8m：全账本同步重命名/合并角色（例如「沈丫头」→「沈小满」）。
+ * 覆盖：角色命运、所有人的当前关系、当前/续演视角、弧线、伏笔（知情/关联）、读者领先、两难、认知错位、书纲、契约义务、历史档案。
+ */
+export function 重命名角色(账本: 导演账本, 旧名原: string, 新名原: string): boolean {
+  const 旧名 = String(旧名原 ?? '').trim();
+  const 新名 = String(新名原 ?? '').trim();
+  if (!旧名 || !新名 || 旧名 === 新名) return false;
+  let 改动 = false;
+  const 替换串列 = (列?: string[]): string[] | undefined => {
+    if (!Array.isArray(列)) return 列;
+    let 变 = false;
+    const out: string[] = [];
+    for (const 项 of 列) {
+      const s = String(项 ?? '').trim();
+      if (!s) continue;
+      const 新 = s === 旧名 ? 新名 : s;
+      if (新 !== s) 变 = true;
+      if (!out.includes(新)) out.push(新);
+    }
+    if (变) 改动 = true;
+    return out;
+  };
+
+  // 1. 角色命运册：重命名或合并重复条目
+  const 命运列 = 账本.角色命运 ?? [];
+  const 旧idx = 命运列.findIndex(x => String(x?.角色ID ?? '').trim() === 旧名);
+  const 新idx = 命运列.findIndex(x => String(x?.角色ID ?? '').trim() === 新名);
+  if (旧idx >= 0) {
+    改动 = true;
+    if (新idx >= 0 && 新idx !== 旧idx) {
+      命运列[新idx] = 合并两条命运(命运列[新idx], { ...命运列[旧idx], 角色ID: 新名 });
+      命运列.splice(旧idx, 1);
+    } else {
+      命运列[旧idx] = { ...命运列[旧idx], 角色ID: 新名 };
+    }
+  }
+  // 2. 所有人的当前关系里替换 对方ID（重复时合并，并去掉自己对自己的关系）
+  for (const 命 of 账本.角色命运 ?? []) {
+    if (!Array.isArray(命.当前关系) || 命.当前关系.length === 0) continue;
+    if (!命.当前关系.some(r => String(r?.对方ID ?? '').trim() === 旧名)) continue;
+    改动 = true;
+    const 重写 = 命.当前关系.map(r => (String(r?.对方ID ?? '').trim() === 旧名 ? { ...r, 对方ID: 新名 } : r));
+    命.当前关系 = 合并关系([], 重写, 0).filter(r => String(r?.对方ID ?? '').trim() !== 命.角色ID);
+  }
+  // 3. 视角
+  if (String(账本.当前视角 ?? '').trim() === 旧名) { 账本.当前视角 = 新名; 改动 = true; }
+  if (String(账本.续演视角 ?? '').trim() === 旧名) { 账本.续演视角 = 新名; 改动 = true; }
+  // 4. 弧线
+  if (Array.isArray(账本.弧线) && 账本.弧线.some(a => String(a?.角色 ?? '').trim() === 旧名)) {
+    改动 = true;
+    const 已有新 = 账本.弧线.some(a => String(a?.角色 ?? '').trim() === 新名);
+    账本.弧线 = 已有新
+      ? 账本.弧线.filter(a => String(a?.角色 ?? '').trim() !== 旧名)
+      : 账本.弧线.map(a => (String(a?.角色 ?? '').trim() === 旧名 ? { ...a, 角色: 新名 } : a));
+  }
+  // 5. 伏笔（活跃 + 档案）
+  for (const 组 of [账本.伏笔 ?? [], 账本.历史档案?.伏笔 ?? []]) {
+    for (const 条 of 组) {
+      if (Array.isArray(条.知情角色)) 条.知情角色 = 替换串列(条.知情角色);
+      if (Array.isArray(条.关联角色)) 条.关联角色 = 替换串列(条.关联角色);
+    }
+  }
+  // 6. 读者领先
+  for (const 项 of 账本.读者领先 ?? []) {
+    if (Array.isArray(项.哪些角色还不知道)) 项.哪些角色还不知道 = 替换串列(项.哪些角色还不知道) ?? [];
+  }
+  // 7. 两难困境 & 认知错位
+  for (const d of 账本.两难困境 ?? []) {
+    if (String(d?.当事人 ?? '').trim() === 旧名) { d.当事人 = 新名; 改动 = true; }
+  }
+  for (const m of 账本.认知错位 ?? []) {
+    if (String(m?.谁 ?? '').trim() === 旧名) { m.谁 = 新名; 改动 = true; }
+  }
+  // 8. 书纲
+  if (账本.书纲) {
+    if (账本.书纲.B线 && String(账本.书纲.B线.谁 ?? '').trim() === 旧名) { 账本.书纲.B线.谁 = 新名; 改动 = true; }
+    if (账本.书纲.宿命镜像 && String(账本.书纲.宿命镜像.谁 ?? '').trim() === 旧名) { 账本.书纲.宿命镜像.谁 = 新名; 改动 = true; }
+    for (const 暗 of 账本.书纲.人物暗线 ?? []) {
+      if (String(暗?.角色ID ?? '').trim() === 旧名) { 暗.角色ID = 新名; 改动 = true; }
+    }
+  }
+  // 9. 当前章契约义务
+  for (const 义 of 账本.章回?.契约?.义务 ?? []) {
+    if (String(义?.目标引用 ?? '').trim() === `角色:${旧名}`) { 义.目标引用 = `角色:${新名}`; 改动 = true; }
+  }
+  // 10. 历史档案里的角色命运
+  if (Array.isArray(账本.历史档案?.角色命运)) {
+    const 档 = 账本.历史档案!.角色命运!;
+    const i旧 = 档.findIndex(x => String(x?.角色ID ?? '').trim() === 旧名);
+    const i新 = 档.findIndex(x => String(x?.角色ID ?? '').trim() === 新名);
+    if (i旧 >= 0) {
+      改动 = true;
+      if (i新 >= 0 && i新 !== i旧) {
+        档[i新] = 合并两条命运(档[i新], { ...档[i旧], 角色ID: 新名 });
+        档.splice(i旧, 1);
+      } else {
+        档[i旧] = { ...档[i旧], 角色ID: 新名 };
+      }
+    }
+  }
+  return 改动;
+}
+
+/**
+ * P8m：判断一个命运条目是否属于“可安全收档的淡出过客”（绝不误归档主角、核心保护角色、非活跃状态或背负后果/矛盾/债务/裂缝者）。
+ */
+export function 可归档过客命运(命: 角色命运, 账本: 导演账本, 保护角色: string[] = []): boolean {
+  const id = String(命?.角色ID ?? '').trim();
+  if (!id) return false;
+  if (命.状态 !== '活跃') return false;
+  if (id === String(账本.当前视角 ?? '').trim() || id === String(账本.续演视角 ?? '').trim()) return false;
+  if (是保护角色(id, 保护角色)) return false;
+  if (id === String(账本.书纲?.B线?.谁 ?? '').trim() || id === String(账本.书纲?.宿命镜像?.谁 ?? '').trim()) return false;
+  if ((账本.章回?.契约?.义务 ?? []).some(义 => 义.状态 !== '已撤下' && String(义.目标引用 ?? '').trim() === `角色:${id}`)) return false;
+  if ((命.持久后果 ?? []).some(果 => 果?.状态 === '持续' || 果?.状态 === '已缓解')) return false;
+  if ((命.永久后果 ?? []).some(x => String(x ?? '').trim())) return false;
+  if ((命.承诺与债务 ?? []).some(x => String(x ?? '').trim())) return false;
+  if (命.立场裂缝 && 命.立场裂缝.阶段 !== '已化解') return false;
+  if ((命.当前关系 ?? []).some(r => String(r?.未解矛盾 ?? '').trim())) return false;
+  return true;
+}
+
+/** P8m：把指定角色移出活跃角色命运册、收进 历史档案.角色命运（不丢数据，重出场可恢复） */
+export function 归档角色命运(账本: 导演账本, 角色ID: string, 楼层 = 0, 原因 = '淡出过客收档'): boolean {
+  const id = String(角色ID ?? '').trim();
+  if (!id) return false;
+  const 条 = (账本.角色命运 ?? []).find(x => String(x?.角色ID ?? '').trim() === id);
+  if (!条) return false;
+  账本.角色命运 = (账本.角色命运 ?? []).filter(x => String(x?.角色ID ?? '').trim() !== id);
+  账本.历史档案 = 账本.历史档案 ?? 空历史档案();
+  账本.历史档案.角色命运 = 并入档案(账本.历史档案.角色命运 ?? [], [条], x => String(x.角色ID));
+  记归档(账本.历史档案, '角色命运', id, 楼层, 原因);
+  return true;
+}
+
+/** P8m：从某角色的 当前关系 中删除指定对方条目 */
+export function 删除角色关系(账本: 导演账本, 角色ID: string, 对方ID: string): boolean {
+  const 主 = String(角色ID ?? '').trim();
+  const 对 = String(对方ID ?? '').trim();
+  if (!主 || !对) return false;
+  const 条 = (账本.角色命运 ?? []).find(x => String(x?.角色ID ?? '').trim() === 主);
+  if (!条 || !Array.isArray(条.当前关系)) return false;
+  const 前 = 条.当前关系.length;
+  条.当前关系 = 条.当前关系.filter(r => String(r?.对方ID ?? '').trim() !== 对);
+  return 条.当前关系.length < 前;
+}
+
+/**
+ * P8m：单人关系瘦身。超过 单人关系上限 时：
+ *   ① 任何含 未解矛盾 的关系永不裁剪；
+ *   ② 优先淘汰「未在活跃命运册里的过客」（如一次性的牙人、门房、柜坊掌柜、擦肩举子），按最早顺序淘汰；
+ *   ③ 仍超限时再按最早顺序淘汰无矛盾的已入册关系。
+ */
+export function 裁剪当前关系(账本: 导演账本): void {
+  const 活跃集 = new Set((账本.角色命运 ?? []).map(x => String(x?.角色ID ?? '').trim()).filter(Boolean));
+  for (const 命 of 账本.角色命运 ?? []) {
+    const 列 = 命.当前关系 ?? [];
+    if (列.length <= 单人关系上限) continue;
+    const 保留标记 = new Array(列.length).fill(true);
+    let 剩余 = 列.length;
+    // 第一轮：淘汰最早的「无矛盾 且 不在活跃命运册里」的过客关系
+    for (let i = 0; i < 列.length && 剩余 > 单人关系上限; i++) {
+      const r = 列[i];
+      if (String(r?.未解矛盾 ?? '').trim()) continue;
+      if (活跃集.has(String(r?.对方ID ?? '').trim())) continue;
+      保留标记[i] = false;
+      剩余--;
+    }
+    // 第二轮：若仍超限，淘汰最早的无矛盾关系
+    for (let i = 0; i < 列.length && 剩余 > 单人关系上限; i++) {
+      if (!保留标记[i]) continue;
+      if (String(列[i]?.未解矛盾 ?? '').trim()) continue;
+      保留标记[i] = false;
+      剩余--;
+    }
+    命.当前关系 = 列.filter((_, i) => 保留标记[i]);
+  }
+}
+
 export function 手动了结伏笔(账本: 导演账本, 编号: number, 状态: 伏笔状态, 楼层 = 0): boolean {
   const 条 = (账本.伏笔 ?? []).find(item => item.编号 === 编号);
   if (!条) return false;
@@ -1870,13 +2091,37 @@ export function 应用引擎输出(旧: 导演账本, 载荷原始: any, 楼层:
 
   // 角色命运册(阶段 B): 按稳定 ID 对账。
   // **不因漏返回而删除**: 模型没带回的命运条目原样保留(死亡不能因为一次漏输出就"复活")。
-  const 旧命运 = new Map((旧.角色命运 ?? []).map(item => [item.角色ID, item]));
+  // P8m ① 改名/揭露真名：支持 `原角色ID / 旧角色ID / 曾用名`（如「沈丫头」→「沈小满」），
+  // 在对账前先把旧称统一成真名，避免另建重复条目或旧称残留。
+  const 改名对: Array<[string, string]> = [];
+  const 改名来源账 = { ...旧, 角色命运: (旧.角色命运 ?? []).map(item => klona(item)), 历史档案: klona(旧.历史档案 ?? 空历史档案()) };
+  for (const raw of Array.isArray(载荷?.角色命运) ? 载荷.角色命运 : []) {
+    const 新名 = String(raw?.角色ID ?? '').trim();
+    const 原名 = String(raw?.原角色ID ?? raw?.旧角色ID ?? raw?.曾用名 ?? '').trim();
+    if (新名 && 原名 && 原名 !== 新名) {
+      改名对.push([原名, 新名]);
+      重命名角色(改名来源账, 原名, 新名);
+      变化.命运.push(`改名 ${原名}→${新名}`);
+    }
+  }
+  const 旧命运 = new Map((改名来源账.角色命运 ?? []).map(item => [item.角色ID, item]));
+  const 档案命运表 = new Map((改名来源账.历史档案?.角色命运 ?? []).map(item => [item.角色ID, item]));
+  const 显式淡出集 = new Set<string>();
   const 新命运: 角色命运[] = [];
   const 文楼层集 = new Set([楼层, ...(选项.正文楼层 ?? [])].map(Number).filter(号 => Number.isFinite(号) && 号 > 0));
   for (const raw of Array.isArray(载荷?.角色命运) ? 载荷.角色命运 : []) {
     // 2026-11-12 P0.95: 按角色 ID 先找旧条再规范化（漏写字段沿用旧值；`状态` 是状态机，绝不许兜底重置）
     const ID0 = String(raw?.角色ID ?? '').trim();
-    const 旧命0 = ID0 ? 旧命运.get(ID0) : undefined;
+    // 若角色曾作为淡出过客进入历史档案、本轮重新出场，自动从档案无损恢复再合并
+    let 旧命0 = ID0 ? 旧命运.get(ID0) : undefined;
+    if (!旧命0 && ID0 && 档案命运表.has(ID0)) {
+      旧命0 = 档案命运表.get(ID0);
+      档案命运表.delete(ID0);
+      if (旧命0) 旧命运.set(ID0, 旧命0);
+    }
+    if (ID0 && (raw?.淡出 === true || raw?.已淡出 === true)) {
+      显式淡出集.add(ID0);
+    }
     const 沿用字段: string[] = [];
     let 规范 = 规范化命运(raw, 旧命0, 沿用字段);
     if (旧命0) 记沿用(沿用, `命运「${旧命0.角色ID}」`, 沿用字段);
@@ -1989,6 +2234,47 @@ export function 应用引擎输出(旧: 导演账本, 载荷原始: any, 楼层:
     if (!新命运.some(item => item.角色ID === 剩.角色ID)) 新命运.push(剩);
   }
   账本.角色命运 = 新命运;
+  // 若从历史档案恢复了角色，同步更新 历史档案.角色命运
+  if (Array.isArray(账本.历史档案?.角色命运)) {
+    const 活跃名集 = new Set(账本.角色命运.map(x => String(x.角色ID ?? '').trim()));
+    const 剩档 = 账本.历史档案.角色命运.filter(x => !活跃名集.has(String(x.角色ID ?? '').trim()));
+    if (剩档.length > 0) 账本.历史档案.角色命运 = 剩档;
+    else delete 账本.历史档案.角色命运;
+  }
+  // P8m ① 改名全账本同步（覆盖视角/关系/弧线/伏笔/读者领先/两难/认知错位/书纲/契约）
+  for (const [原名, 新名] of 改名对) {
+    重命名角色(账本, 原名, 新名);
+  }
+  // P8m ② 显式淡出过客收档（受 可归档过客命运 守卫：有持久后果/矛盾/债务/裂缝/非活跃者绝不误收）
+  for (const id of 显式淡出集) {
+    const 命 = 账本.角色命运.find(x => String(x.角色ID ?? '').trim() === id);
+    if (!命) continue;
+    if (可归档过客命运(命, 账本, 保护角色列表)) {
+      归档角色命运(账本, id, 楼层, '导演标记已淡出（无未解矛盾/持久后果的过客收档）');
+    } else {
+      拒绝.push(`角色命运：「${id}」拟标记淡出但仍有未解矛盾/持久后果/债务/裂缝或非活跃状态 → 保留在活跃册中`);
+    }
+  }
+  // P8m ③ 超出 活跃命运上限(18) 时自动收档最久未动且无负担的淡出过客，防止长局无限膨胀
+  if (账本.角色命运.length > 活跃命运上限) {
+    const 候选 = 账本.角色命运
+      .filter(命 => 可归档过客命运(命, 账本, 保护角色列表))
+      .sort(
+        (a, b) =>
+          (Number(a.登场场数) || 0) - (Number(b.登场场数) || 0) ||
+          (Number(a.最后变化楼层) || 0) - (Number(b.最后变化楼层) || 0) ||
+          (Number(a.最后推进幕) || 0) - (Number(b.最后推进幕) || 0),
+      );
+    let 需裁 = 账本.角色命运.length - 活跃命运上限;
+    for (const 命 of 候选) {
+      if (需裁 <= 0) break;
+      if (归档角色命运(账本, 命.角色ID, 楼层, `活跃命运超过 ${活跃命运上限} 人：自动收档久未登场的无负担过客`)) {
+        需裁--;
+      }
+    }
+  }
+  // P8m ④ 单人 当前关系 瘦身（保留全部含未解矛盾的关系，超出 10 条优先淘汰未入命运册的一次性过客）
+  裁剪当前关系(账本);
   /**
    * **登场场数累积**（P7f，议题 ⑥ 第三条可接受性）。
    *
@@ -2438,13 +2724,21 @@ function 合并关系(旧关系: any[] | undefined, 新关系: any[] | undefined
   for (const 项 of 新关系 ?? []) {
     const key = String(项?.对方ID ?? '').trim();
     if (!key) continue;
-    const 旧 = 表.get(key);
     const 有矛盾 = String(项?.未解矛盾 ?? '').trim() !== '';
+    const 显式移除 = 项?.移除 === true || 项?.已淡出 === true || (String(项?.关系 ?? '').trim() === '' && !有矛盾);
+    if (显式移除 && !有矛盾) {
+      表.delete(key);
+      continue;
+    }
+    const 旧 = 表.get(key);
     const 旧有矛盾 = String(旧?.未解矛盾 ?? '').trim() !== '';
     const 起始 = 有矛盾 ? (旧有矛盾 && Number(旧?.矛盾起始场) ? Number(旧.矛盾起始场) : 本场) : 0;
-    const 合 = { ...项 };
+    const 合: any = {
+      对方ID: key,
+      关系: String(项?.关系 ?? '').trim(),
+      未解矛盾: String(项?.未解矛盾 ?? '').trim(),
+    };
     if (起始) 合.矛盾起始场 = 起始;
-    else delete 合.矛盾起始场;
     表.set(key, 合);
   }
   return [...表.values()];
