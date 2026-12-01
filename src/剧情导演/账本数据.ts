@@ -866,7 +866,9 @@ export function 规范化局势退路(raw: any, 旧?: 局势退路, 本场 = 0):
   const 状态: 局势退路状态 = (局势退路状态列表 as readonly string[]).includes(String(raw.状态 ?? '').trim())
     ? (String(raw.状态).trim() as 局势退路状态)
     : (旧?.状态 ?? '稳固');
-  const 建立场 = Number(旧?.建立场) || Number(raw.建立场) || (本场 > 0 ? 本场 : 0);
+  // P8n：当退路刚从 稳固/动摇 转为 已断绝/渔翁入局 时刷新场号，保证备忘的 15 场保鲜期从“断绝那一刻”起算，而不是从第 1 场建档起算
+  const 刚转剧变 = !!旧 && 旧.状态 !== 状态 && (状态 === '已断绝' || 状态 === '渔翁入局') && 本场 > 0;
+  const 建立场 = 刚转剧变 ? 本场 : Number(旧?.建立场) || Number(raw.建立场) || (本场 > 0 ? 本场 : 0);
   return {
     名,
     类别,
@@ -1766,11 +1768,16 @@ export function 应用引擎输出(旧: 导演账本, 载荷原始: any, 楼层:
     } else {
       旧领先.delete(文本);
     }
+    const 新不知 = (Array.isArray(项?.哪些角色还不知道) ? 项.哪些角色还不知道 : [])
+      .map((x: any) => String(x ?? '').trim())
+      .filter(Boolean);
+    // P8n：信息差已揭穿/显式移除，或从“有人不知”变为“全员皆知（[]）”时自动移除，避免空壳/过时条目常驻账本
+    const 显式清 = 项?.已揭穿 === true || 项?.移除 === true;
+    const 全员已揭晓 = !!旧项 && (旧项.哪些角色还不知道 ?? []).length > 0 && 新不知.length === 0;
+    if (显式清 || 全员已揭晓) continue;
     新领先.push({
       事项: 文本,
-      哪些角色还不知道: (Array.isArray(项?.哪些角色还不知道) ? 项.哪些角色还不知道 : [])
-        .map((x: any) => String(x ?? '').trim())
-        .filter(Boolean),
+      哪些角色还不知道: 新不知,
       建立幕: Number(旧项?.建立幕) || 现幕,
       最后更新幕: 现幕,
     });

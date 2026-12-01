@@ -288,7 +288,19 @@ export interface 书纲合并结果 {
  */
 export function 合并书纲(旧: 书纲 | null, 候选raw: any, 当前场: number, 选项: { 重写?: boolean } = {}): 书纲合并结果 {
   const 拒绝: string[] = [];
-  const 候选 = 规范化书纲(候选raw);
+  // P8n：支持在 书纲.人物暗线 里用 {"角色ID":"...","移除":true} 或 {"角色ID":"...","暗线":""} 汰换已退场的早期过客
+  const 暗线移除集 = new Set<string>();
+  if (候选raw && typeof 候选raw === 'object' && Array.isArray(候选raw.人物暗线)) {
+    for (const x of 候选raw.人物暗线) {
+      if (!x || typeof x !== 'object') continue;
+      const id = 文本(x.角色ID);
+      if (!id) continue;
+      if (x.移除 === true || x.淡出 === true || (Object.prototype.hasOwnProperty.call(x, '暗线') && !文本(x.暗线))) {
+        暗线移除集.add(id);
+      }
+    }
+  }
+  const 候选 = 规范化书纲(候选raw) ?? (暗线移除集.size > 0 && 旧 ? { 核心问题: '', 欲望: null, B线: null, 深层真相: [], 人物暗线: [], 下一真相序号: 旧.下一真相序号, 生成场: 旧.生成场 } : null);
   if (!候选) return { 书纲: 旧, 拒绝, 有变化: false };
   const 基 = 旧 ?? { 核心问题: '', 欲望: null, B线: null, 深层真相: [], 人物暗线: [], 下一真相序号: 1, 生成场: 当前场 };
   let 序号 = Math.max(基.下一真相序号, 1);
@@ -407,9 +419,12 @@ export function 合并书纲(旧: 书纲 | null, 候选raw: any, 当前场: numb
       }
     : (基.宿命镜像 ?? null);
 
-  // 人物暗线: 按角色合并, 候选覆盖同一角色
+  // 人物暗线: 按角色合并, 候选覆盖同一角色；显式 移除/淡出/空暗线 则移出
   const 暗线表 = new Map(基.人物暗线.map(项 => [项.角色ID, 项]));
-  for (const 项 of 候选.人物暗线) 暗线表.set(项.角色ID, 项);
+  for (const id of 暗线移除集) 暗线表.delete(id);
+  for (const 项 of 候选.人物暗线) {
+    if (!暗线移除集.has(项.角色ID)) 暗线表.set(项.角色ID, 项);
+  }
 
   return {
     书纲: {
