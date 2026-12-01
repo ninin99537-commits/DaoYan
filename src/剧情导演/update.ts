@@ -5,8 +5,19 @@ import { chatCompletion, maskBaseUrl, 诊断接口配置 } from './api';
 import { getSettings } from './settings';
 import { useDeathStore, useDebugStore, useStateStore, useUpdatingStore } from './state';
 import { loadData, discardSnapshotAt, 保存推进结果 } from './快照';
-// 熔断/离线 + 书纲覆盖的读写都在 运行状态.ts —— 从那边直接拿, 免得同一模块经"快照的转发"又走一条路
-import { 读离线状态, 记推进失败, 清推进失败, 熔断阈值, 熔断可放行, 读书纲覆盖, 写书纲覆盖 } from './运行状态';
+// 熔断/离线 + 书纲覆盖 + 玩家纸条的读写都在 运行状态.ts —— 从那边直接拿, 免得同一模块经"快照的转发"又走一条路
+import {
+  读离线状态,
+  记推进失败,
+  清推进失败,
+  熔断阈值,
+  熔断可放行,
+  读书纲覆盖,
+  写书纲覆盖,
+  读玩家纸条,
+  写玩家纸条,
+  消费玩家纸条,
+} from './运行状态';
 import { 需要生成书纲, type 书纲覆盖 } from './书纲';
 import type { Settings } from './schema';
 import { useHost } from './host';
@@ -210,11 +221,12 @@ export function 选择本轮温度(
   账本: 导演账本,
   书纲覆盖: 书纲覆盖 | null | undefined,
   settings: Settings,
+  暂缓催戏 = false,
 ): { 温度: number; 原因: string } {
   const 对账 = settings.接口.对账温度;
   const 创作 = settings.接口.温度;
-  if (settings.导演.平静模式) {
-    return { 温度: 对账, 原因: '平静模式·仅记账' };
+  if (settings.导演.平静模式 || 暂缓催戏) {
+    return { 温度: 对账, 原因: 暂缓催戏 && !settings.导演.平静模式 ? '暂缓催戏·仅记账' : '平静模式·仅记账' };
   }
   const 已分析 = Number(账本.已分析轮数) || 0;
   const 接管 = settings.导演.接管轮数;
@@ -297,8 +309,10 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
     }
     // 取料已独立成 module(候选三): 读哪几层楼 / 怎么过滤 / 拼什么消息 都在 取料.ts
     // 第二轮方案 2.1: 用户对书纲的覆盖(聊天变量, 不随快照回滚)
+    // P8l: 玩家场外纸条 + 临时暂缓催戏 N 轮（同样存聊天变量，不随快照回滚）
     const 书纲覆盖 = 读书纲覆盖();
-    const 取 = await 采集本轮输入(useHost(), data, settings, force, 书纲覆盖);
+    const 玩家纸条 = 读玩家纸条();
+    const 取 = await 采集本轮输入(useHost(), data, settings, force, 书纲覆盖, 玩家纸条);
     if (!取.成功) {
       if (force) toastWarning('剧情导演: 没有可分析的AI回复(请确认已生成至少一条AI回复)', '剧情导演');
       else console.warn('[剧情导演] 未找到新的AI回复(清空后或仅剩旧楼层), 跳过本次推进');
@@ -315,7 +329,7 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
         .map(message => `【${message.role === 'system' ? '系统指令' : message.role === 'user' ? '用户' : '助手'}】\n${message.content}`)
         .join('\n\n────────\n\n'),
     });
-    const 本轮温度 = 选择本轮温度(data, 书纲覆盖, settings);
+    const 本轮温度 = 选择本轮温度(data, 书纲覆盖, settings, 玩家纸条.暂缓轮数 > 0);
     console.info(`[剧情导演] 开始推进 (使用最近 ${recent.length} 条回复: #${recent.map(message => message.message_id).join(', #')} · 温度 ${本轮温度.温度} [${本轮温度.原因}])`);
     // 可观测性: "什么时候在更新" 主要由**球**(呼吸环)回答; 这条 info 受四档闸门管, 默认不出声, 设成「全部」才每轮两条
     toastInfo(`外部编剧正在编排本幕…（最近 ${recent.length} 条回复）`, '剧情导演');
@@ -361,8 +375,8 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
     // 应用引擎输出 → 构造本幕指令 → 落盘
     const anchorFloor = recent[recent.length - 1].message_id;
     const 本次抉择 = data.死亡抉择; // 用户在上一轮当场做出的抉择(交给本轮引擎消费)
-    // 平静模式(2026-11-08): 只记账不下令。放在最前 —— 应用引擎输出 也要知道它(别记"指令未执行"的错账)
-    const 平静 = !!settings.导演.平静模式;
+    // 平静模式(2026-11-08) + 临时暂缓催戏(P8l): 只记账不下令。放在最前 —— 应用引擎输出 也要知道它(别记"指令未执行"的错账)
+    const 平静 = !!settings.导演.平静模式 || 玩家纸条.暂缓轮数 > 0;
     /**
      * 章末复盘文本（P7c，复查 #552 第 ① 条）。
      *
@@ -806,6 +820,20 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       }
       // ② 不注世界书、不清连败、不弹成功 —— 直接走失败分支的统一出口
       throw new Error(`账本没能落盘(楼层可能已被删除或变量写入失败), 界面已回到上一次保存的账本`);
+    }
+
+    // P8l: 推进落盘成功后消费本轮用过的玩家纸条与暂缓催戏计数（先写再更新 stateStore.data，面板 watcher 立即读到新计数）
+    const 纸条消费 = 消费玩家纸条(读玩家纸条(), {
+      扣纸条: !!玩家纸条.内容 && 玩家纸条.剩余轮数 > 0,
+      扣暂缓: 玩家纸条.暂缓轮数 > 0 && anchorFloor > (Number(data.处理到楼层) || 0),
+    });
+    if (纸条消费.有变化) {
+      写玩家纸条(纸条消费.下一份);
+      if (纸条消费.纸条到期) console.info('[剧情导演] 玩家场外纸条已按设定轮数执行完毕并自动清除');
+      if (纸条消费.暂缓到期) {
+        console.info('[剧情导演] 临时暂缓催戏轮数已到期，自动恢复正常编排');
+        toastInfo('剧情导演: 临时暂缓催戏已到期，下一轮起恢复正常编排', '剧情导演');
+      }
     }
 
     stateStore.data = 落盘.数据;

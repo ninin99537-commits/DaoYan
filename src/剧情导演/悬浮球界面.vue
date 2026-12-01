@@ -324,6 +324,39 @@
             </div>
           </div>
 
+          <!-- P8l 低摩擦场外纠偏：给导演递纸条（自动过期）+ 临时暂缓催戏 N 轮（无弹窗拦截） -->
+          <div class="dj-card dj-span-all">
+            <div class="dj-card-h">给导演递纸条<span class="k">· 临时场外纠偏，到期自动失效</span></div>
+            <div class="dj-inline">
+              <input
+                v-model="纸条输入"
+                class="dj-input"
+                placeholder="例：这两轮想纯水感情戏别催主线 / 刚才那句是玩梗别记伏笔"
+                @keyup.enter="提交玩家纸条"
+              />
+              <button
+                v-for="n in [1, 2, 3]"
+                :key="n"
+                class="dj-mini"
+                :class="{ 'dj-btn-primary': 纸条轮数选项 === n }"
+                @click="纸条轮数选项 = n"
+              >{{ n === 1 ? '下1轮' : `${n}轮` }}</button>
+              <button class="dj-btn" @click="提交玩家纸条">递纸条</button>
+            </div>
+            <p v-if="玩家纸条.内容 && 玩家纸条.剩余轮数 > 0" class="dj-muted">
+              <span class="dj-tag">生效中 · 剩 {{ 玩家纸条.剩余轮数 }} 轮</span>
+              {{ 玩家纸条.内容 }}
+              <button class="dj-mini" @click="撤回玩家纸条">撤回</button>
+            </p>
+            <div class="dj-inline">
+              <span class="dj-muted">临时暂缓催戏（到期自动恢复）：</span>
+              <button class="dj-mini" :class="{ 'dj-btn-primary': 玩家纸条.暂缓轮数 === 2 }" @click="设暂缓催戏(2)">暂缓 2 轮</button>
+              <button class="dj-mini" :class="{ 'dj-btn-primary': 玩家纸条.暂缓轮数 === 3 }" @click="设暂缓催戏(3)">暂缓 3 轮</button>
+              <button v-if="玩家纸条.暂缓轮数 > 0" class="dj-mini" @click="设暂缓催戏(0)">立即恢复</button>
+              <span v-if="玩家纸条.暂缓轮数 > 0" class="dj-tag">暂缓中 · 剩 {{ 玩家纸条.暂缓轮数 }} 轮</span>
+            </div>
+          </div>
+
           <div v-if="活跃冲突.length" class="dj-card">
             <div class="dj-card-h">活跃冲突</div>
             <div v-for="c in 活跃冲突" :key="c.名" class="dj-row">
@@ -908,9 +941,10 @@
               </div>
             </template>
             <template v-if="(账本.诱惑交易 || []).length">
-              <p class="dj-muted"><b>饮鸩止渴（魔鬼交易）</b></p>
+              <p class="dj-muted"><b>灰色同盟 / 利益交换 & 饮鸩止渴</b></p>
               <div v-for="b in 账本.诱惑交易 || []" :key="b.名" class="dj-row">
                 <b>{{ b.名 }}</b>
+                <span class="dj-tag">{{ b.性质 || '饮鸩止渴' }}</span>
                 <span v-if="b.筹码来源" class="dj-muted">{{ b.筹码来源 }}</span>
                 <div class="dj-ctl-dd">
                   <button class="dj-select dj-ctl-dd-btn" aria-haspopup="listbox" :aria-expanded="打开的下拉 === '诱' + b.名" @click="切下拉('诱' + b.名)" @keydown.esc="打开的下拉 = ''">
@@ -927,20 +961,20 @@
                   </ul>
                 </div>
                 <button class="dj-mini" @click="改诱惑交易状态(b.名, null)">删</button>
-                <p class="dj-p">甜头：{{ b.当下甜头 || '—' }}</p>
+                <p class="dj-p">{{ b.性质 === '利益交换' ? '己方所得' : '甜头' }}：{{ b.当下甜头 || '—' }}</p>
                 <p
                   v-if="b.隐性代价"
                   class="dj-muted dj-fold"
-                  :class="{ 'dj-folded': 诱惑可点(b.状态, b.隐性代价) }"
-                  :role="诱惑可点(b.状态, b.隐性代价) ? 'button' : undefined"
-                  :tabindex="诱惑可点(b.状态, b.隐性代价) ? 0 : undefined"
-                  :title="诱惑可点(b.状态, b.隐性代价) ? 揭开提示(诱惑折叠中(b.名, b.状态, b.隐性代价)) : undefined"
-                  @click="诱惑可点(b.状态, b.隐性代价) && 点开(诱惑键(b.名))"
-                  @keydown.enter.prevent="诱惑可点(b.状态, b.隐性代价) && 点开(诱惑键(b.名))"
-                  @keydown.space.prevent="诱惑可点(b.状态, b.隐性代价) && 点开(诱惑键(b.名))"
+                  :class="{ 'dj-folded': b.性质 !== '利益交换' && 诱惑可点(b.状态, b.隐性代价) }"
+                  :role="b.性质 !== '利益交换' && 诱惑可点(b.状态, b.隐性代价) ? 'button' : undefined"
+                  :tabindex="b.性质 !== '利益交换' && 诱惑可点(b.状态, b.隐性代价) ? 0 : undefined"
+                  :title="b.性质 !== '利益交换' && 诱惑可点(b.状态, b.隐性代价) ? 揭开提示(诱惑折叠中(b.名, b.状态, b.隐性代价)) : undefined"
+                  @click="b.性质 !== '利益交换' && 诱惑可点(b.状态, b.隐性代价) && 点开(诱惑键(b.名))"
+                  @keydown.enter.prevent="b.性质 !== '利益交换' && 诱惑可点(b.状态, b.隐性代价) && 点开(诱惑键(b.名))"
+                  @keydown.space.prevent="b.性质 !== '利益交换' && 诱惑可点(b.状态, b.隐性代价) && 点开(诱惑键(b.名))"
                 >
-                  <template v-if="诱惑折叠中(b.名, b.状态, b.隐性代价)">{{ 折叠文案('诱惑') }}</template>
-                  <template v-else>隐性代价：{{ b.隐性代价 }}</template>
+                  <template v-if="b.性质 !== '利益交换' && 诱惑折叠中(b.名, b.状态, b.隐性代价)">{{ 折叠文案('诱惑') }}</template>
+                  <template v-else>{{ b.性质 === '利益交换' ? '交换对价/条件' : '隐性代价' }}：{{ b.隐性代价 }}</template>
                 </p>
               </div>
             </template>
@@ -1513,7 +1547,7 @@ import { fetchModelList, 诊断接口配置, 测试连接, 直连是否已降级
 import { 计算判据, 终值日志行 } from './指标';
 import { 章回受管, 章回键, 伏笔受管, 伏笔键, 裂缝受管, 裂缝键, 暗钟受管, 暗钟键, 错位受管, 错位键, 因果债受管, 因果债键, 诱惑受管, 诱惑键, 两难受管, 两难键, 试探受管, 试探键, 切换揭开, 折叠中, 折叠文案, 揭开提示 } from './防剧透';
 import { 落定剧终, 解除剧终, 请求收官 } from './快照';
-import { 读书纲覆盖, 写书纲覆盖 } from './运行状态';
+import { 读书纲覆盖, 写书纲覆盖, 读玩家纸条, 写玩家纸条, type 玩家纸条 as 玩家纸条类型 } from './运行状态';
 import { 挂靠伏笔, 规范化书纲覆盖, type 书纲覆盖 as 书纲覆盖类型 } from './书纲';
 import { 是终态 } from './字段表';
 import { 提交账本变更 } from './账本变更';
@@ -2172,6 +2206,9 @@ function 执行率计数(明细: { 核验总: number; 核验未执行: number })
 function 张力文本(v: number): string {
   return v < 0 ? '—' : String(v);
 }
+const 玩家纸条 = ref<玩家纸条类型>(读玩家纸条());
+const 纸条输入 = ref('');
+const 纸条轮数选项 = ref(1);
 /**
  * 运行状态: 状态条与悬浮球**同一条阶梯**(纯函数见 球状态.ts 的 计算运行状态)。
  * 以前状态条的五个分支写在这里(只能靠字符串断言验)、球的五态在模块里(有用例),
@@ -2186,7 +2223,7 @@ const 运行状态 = computed(() =>
     连败次数: 离线.value.连败次数,
     最后失败原因: 离线.value.最后失败原因,
     最后失败时间: 离线.value.最后失败时间,
-    平静: !!设置.value.导演.平静模式,
+    平静: !!设置.value.导演.平静模式 || 玩家纸条.value.暂缓轮数 > 0,
     平静场数: 账本.value.平静场数 ?? 0,
     自动接管: !!设置.value.导演.自动接管,
     已分析轮数: 账本.value.已分析轮数 ?? 0,
@@ -2213,7 +2250,7 @@ const 球悬停 = computed(() => {
     章号: 账本.value.章回?.章号,
     幕号: 账本.value.章回?.当前幕号,
     有必演: 有必演.value,
-    平静: !!设置.value.导演.平静模式,
+    平静: !!设置.value.导演.平静模式 || 玩家纸条.value.暂缓轮数 > 0,
     平静场数: 账本.value.平静场数 ?? 0,
   });
 });
@@ -2236,7 +2273,7 @@ const 有必演 = computed(() => {
   return !!指令 && (!!指令.必演 || (指令.前情 ?? []).length > 0);
 });
 /** 平静模式: 按窗口已经该处理的伏笔(只是给个数, 不催也不改) */
-const 到期待办 = computed(() => (设置.value.导演.平静模式 ? 取到期伏笔(账本.value) : []));
+const 到期待办 = computed(() => (设置.value.导演.平静模式 || 玩家纸条.value.暂缓轮数 > 0 ? 取到期伏笔(账本.value) : []));
 
 /**
  * D 冷启动提示: **直接取状态条的冷启动文案** —— 同一处状态判断, 不许各写一套,
@@ -2639,13 +2676,50 @@ watch(当前页, () => {
   书纲已揭开.value = false;
 });
 const 书纲覆盖 = ref<书纲覆盖类型>(读书纲覆盖());
-// 账本重载(切聊天/推进完/删楼)时一并重读覆盖: 导演消费了「请求重写」后按钮要恢复
+// 账本重载(切聊天/推进完/删楼)时一并重读覆盖与纸条: 导演消费了「请求重写」或纸条倒计时后 UI 立即同步
 watch(
   () => stateStore.data,
   () => {
     书纲覆盖.value = 读书纲覆盖();
+    玩家纸条.value = 读玩家纸条();
   },
 );
+function 提交玩家纸条() {
+  const 文本 = 纸条输入.value.trim();
+  if (!文本) {
+    toastWarning('请先写一句想跟导演说的话', '剧情导演');
+    return;
+  }
+  const 新: 玩家纸条类型 = { ...读玩家纸条(), 内容: 文本, 剩余轮数: 纸条轮数选项.value };
+  if (写玩家纸条(新)) {
+    玩家纸条.value = 新;
+    纸条输入.value = '';
+    toastSuccess(`已递给导演（生效 ${新.剩余轮数} 轮，到期自动清除）`, '剧情导演');
+  }
+}
+function 撤回玩家纸条() {
+  const 新: 玩家纸条类型 = { ...读玩家纸条(), 内容: '', 剩余轮数: 0 };
+  if (写玩家纸条(新)) {
+    玩家纸条.value = 新;
+    toastSuccess('已撤回纸条', '剧情导演');
+  }
+}
+function 设暂缓催戏(轮数: number) {
+  const 新: 玩家纸条类型 = { ...读玩家纸条(), 暂缓轮数: Math.max(0, Math.round(轮数)) };
+  if (!写玩家纸条(新)) return;
+  玩家纸条.value = 新;
+  const 当前 = 设置.value;
+  if (当前.启用导演) {
+    const 有效平静 = !!当前.导演.平静模式 || 新.暂缓轮数 > 0;
+    if (有效平静 || !平静前指令作废(账本.value)) {
+      sync编剧备忘(账本.value, 当前.导演.注入世界书条目, 当前).catch(error =>
+        console.warn('[剧情导演] 切换暂缓催戏后重写编剧备忘失败:', error),
+      );
+    }
+    renew本幕指令(账本.value, 当前, !!死亡待决.value);
+  }
+  toastSuccess(新.暂缓轮数 > 0 ? `已暂缓催戏 ${新.暂缓轮数} 轮（只记账不下令，到期自动恢复）` : '已取消暂缓催戏，恢复正常编排', '剧情导演');
+}
 const 书纲挂靠 = computed(() => 挂靠伏笔(账本.value.书纲 ?? null, [...(账本.value.伏笔 ?? []), ...(账本.value.历史档案?.伏笔 ?? [])]));
 const 待否决 = ref('');
 const 否决原因 = ref('');

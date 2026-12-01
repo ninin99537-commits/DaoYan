@@ -5,7 +5,7 @@ import { useHost } from './host';
 import { buildInjectionPrompt, build本幕指令 } from './prompts';
 import type { Settings, 导演账本 } from './schema';
 import { WORLDBOOK_ENTRY_NAME } from './state';
-import { 读离线状态 } from './运行状态';
+import { 读离线状态, 读玩家纸条 } from './运行状态';
 import { 判定台上, type 台上结论 } from './台上';
 import { toastWarning } from './toast';
 import { is导演条目, 有账本事实, 错误文本, 解析事实层落点, 清理别处的副本, 列出疑似旧条目 } from './世界书落点';
@@ -62,7 +62,8 @@ export async function sync编剧备忘(data: 导演账本, enabled: boolean, set
       warnedNoWorldbook = false;
       return;
     }
-    const content = buildInjectionPrompt(data, { 平静: !!settings?.导演?.平静模式 });
+    const 有效平静 = !!settings?.导演?.平静模式 || 读玩家纸条().暂缓轮数 > 0;
+    const content = buildInjectionPrompt(data, { 平静: 有效平静 });
     const existing = (await useHost().worldbook.entries(名)).find(is导演条目);
     if (existing) {
       await useHost().worldbook.update(名, wb =>
@@ -202,7 +203,7 @@ export function 此刻台上(
     自动接管: !!settings.导演.自动接管,
     暂停注入,
     待决死亡: !!data?.待决死亡,
-    平静模式: !!settings.导演.平静模式,
+    平静模式: !!settings.导演.平静模式 || 读玩家纸条().暂缓轮数 > 0,
     引擎暂停: !!读离线状态().自动暂停,
     有指令: !!data?.当前指令,
     // P7c 换轨：判定"能不能下令"看**契约**（或全书收官的五步终局指令）；冷启动未满时拦截。

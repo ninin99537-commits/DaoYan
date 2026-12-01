@@ -11,9 +11,93 @@
 //
 // 早期版本这里有一个 检查全知() 的关键词闸门, 已按用户要求删除 —— 留个说明, 免得后人再加回来。
 import type { 导演账本 } from './schema';
+import { 是未结束伏笔 } from './字段表';
 
 /** 名册: 角色 → 他不知道的事(原句) */
 export type 不知情表 = Map<string, string[]>;
+
+function 角色主干名(名: string): string {
+  return String(名 ?? '').replace(/[（(][^）)]*[）)]/g, '').trim();
+}
+
+function 同名角色(a: string, b: string): boolean {
+  const x = String(a ?? '').trim();
+  const y = String(b ?? '').trim();
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const gx = 角色主干名(x);
+  const gy = 角色主干名(y);
+  return !!gx && !!gy && (gx === gy || gx === y || gy === x);
+}
+
+function 追加不知情(表: 不知情表, 角色: string, 句子: string) {
+  const 人 = String(角色 ?? '').trim();
+  const 句 = String(句子 ?? '').trim();
+  if (!人 || !句) return;
+  const 已有 = 表.get(人);
+  if (已有) {
+    if (!已有.includes(句)) 已有.push(句);
+  } else {
+    表.set(人, [句]);
+  }
+}
+
+/**
+ * 导演内置账本不知情表（2026-12-01 P8l 去 `<cb>` 依赖）：
+ * 不依赖任何外部记忆插件，直接从导演自有账本构造「谁不知道什么」：
+ *   ① `读者领先.哪些角色还不知道` → 显式不知情事项；
+ *   ② 未结束且有 `幕后真相` 的 `伏笔`：`关联角色` 里不在 `知情角色` 中的人，明确不知晓其幕后真相。
+ */
+export function 构建账本不知情表(
+  账本: Pick<导演账本, '读者领先' | '伏笔' | '角色命运'>,
+): 不知情表 {
+  const 表: 不知情表 = new Map();
+  for (const 项 of 账本.读者领先 ?? []) {
+    const 事项 = String(项?.事项 ?? '').trim();
+    if (!事项) continue;
+    for (const 谁 of 项?.哪些角色还不知道 ?? []) {
+      追加不知情(表, 谁, `不知道「${事项}」`);
+    }
+  }
+  for (const 条 of 账本.伏笔 ?? []) {
+    if (!是未结束伏笔(条)) continue;
+    const 真相 = String(条?.幕后真相 ?? '').trim();
+    if (!真相) continue;
+    const 标 = String(条?.公开线头 || 条?.内容 || '').trim();
+    const 知情 = (条?.知情角色 ?? []).map(x => String(x ?? '').trim()).filter(Boolean);
+    for (const 谁 of 条?.关联角色 ?? []) {
+      const 人 = String(谁 ?? '').trim();
+      if (!人) continue;
+      if (知情.some(已 => 同名角色(已, 人))) continue;
+      追加不知情(表, 人, `不知道伏笔#${条.编号}${标 ? `「${标}」` : ''}的幕后真相`);
+    }
+  }
+  return 表;
+}
+
+/** 合并两份不知情表（以导演账本为主、可选 `<cb>` 为静默兼容补充，自动去重） */
+export function 合并不知情表(主表: 不知情表, 辅表?: 不知情表): 不知情表 {
+  const 合并: 不知情表 = new Map();
+  for (const [人, 句们] of 主表) {
+    for (const 句 of 句们) 追加不知情(合并, 人, 句);
+  }
+  if (辅表) {
+    for (const [人, 句们] of 辅表) {
+      // 若主表已有主干同名的键，归并到该键下，避免出现「Lim」和「Lim（旅人）」两条重复清单
+      let 目标键 = 人;
+      if (!合并.has(人)) {
+        for (const 已有键 of 合并.keys()) {
+          if (同名角色(已有键, 人)) {
+            目标键 = 已有键;
+            break;
+          }
+        }
+      }
+      for (const 句 of 句们) 追加不知情(合并, 目标键, 句);
+    }
+  }
+  return 合并;
+}
 
 /**
  * 从记忆插件的 `<cb>` 正文解析出名册: 角色 → 他不知道的事(原句, 一个字不裁)。
@@ -65,6 +149,8 @@ export function 取不知情说法(表: 不知情表 | undefined, 角色ID: stri
 export function 渲染证据来源(
   账本: Pick<导演账本, '角色命运' | '伏笔' | '读者领先'>,
   已召回?: Set<string>,
+  /** 本轮是否存在 `<cb>` 信息边界；显式传 false 时不再提及 `<cb>`，避免无插件用户的提示词噪音 */
+  有信息边界?: boolean,
 ): string {
   const 行: string[] = [];
   行.push('【自查"这件事他知道吗" —— 证据去哪找】');
@@ -105,7 +191,11 @@ export function 渲染证据来源(
   const 领先 = (账本.读者领先 ?? []).length;
   if (领先 > 0) 行.push(`   读者领先.哪些角色还不知道: 已经标明了 ${领先} 条（逐条看上面），那上面写的人就是"不知道"`);
   行.push('   前情: 这条线当初埋下时的公开摘要 —— 里面常写着谁在场、谁听见了。');
-  行.push('4. <cb> 信息边界（这一轮有的话）: 直接写着谁不知道什么。有就以它为准; 没有也不能跳过前三步。');
+  // 2026-12-01 P8l：无 `<cb>` 时（显式传 false）完全不提 `<cb>`，以导演自有账本为主；
+  // 传 true 或省略（兼容老单测两参调用）时保留兼容说明。
+  if (有信息边界 !== false) {
+    行.push('4. <cb> 信息边界（这一轮有的话）: 直接写着谁不知道什么。有就以它为准; 没有也不能跳过前三步。');
+  }
   行.push('证据要写成**能回查**的东西: AM 编号 / 第几场 / 账本里哪一栏。写「他应该知道」「这么久了肯定听说了」不算证据。');
   return 行.join('\n');
 }

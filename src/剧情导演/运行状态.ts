@@ -216,6 +216,97 @@ export function 写书纲覆盖(覆盖: 书纲覆盖): boolean {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 玩家场外纸条 + 临时暂缓催戏 N 轮（2026-12-01 P8l）
+// 存聊天变量单独一把键：不进快照（删楼回滚不会把刚递的纸条冲掉），不进全局（不跨聊天串味）。
+// ---------------------------------------------------------------------------
+
+export const 导演纸条键 = '剧情导演_玩家纸条';
+
+export interface 玩家纸条 {
+  /** 玩家给导演的临时场外说明（最高优先级，按剩余轮数自动过期） */
+  内容: string;
+  /** 纸条剩余生效轮数（0 = 无纸条） */
+  剩余轮数: number;
+  /** 临时暂缓催戏（自动到期平静模式）剩余轮数（0 = 未开启） */
+  暂缓轮数: number;
+}
+
+export function 空玩家纸条(): 玩家纸条 {
+  return { 内容: '', 剩余轮数: 0, 暂缓轮数: 0 };
+}
+
+export function 规范化玩家纸条(raw: any): 玩家纸条 {
+  if (!raw || typeof raw !== 'object') return 空玩家纸条();
+  const 内容 = String(raw.内容 ?? '').trim();
+  const 剩余轮数 = 内容 ? Math.max(0, Math.min(20, Math.round(Number(raw.剩余轮数) || 0))) : 0;
+  const 暂缓轮数 = Math.max(0, Math.min(20, Math.round(Number(raw.暂缓轮数) || 0)));
+  return {
+    内容: 剩余轮数 > 0 ? 内容 : '',
+    剩余轮数,
+    暂缓轮数,
+  };
+}
+
+/**
+ * 纯函数：一轮推进完成后消费玩家纸条与暂缓催戏计数。
+ * - 纸条：只要本轮导演成功读过纸条就 -1，归零自动清空；
+ * - 暂缓催戏：仅当新楼层推进时（`扣暂缓 = true`）才 -1，避免点「重新推进」白耗轮数。
+ */
+export function 消费玩家纸条(
+  当前: 玩家纸条,
+  选项: { 扣纸条?: boolean; 扣暂缓?: boolean } = {},
+): { 下一份: 玩家纸条; 纸条到期: boolean; 暂缓到期: boolean; 有变化: boolean } {
+  const 规范 = 规范化玩家纸条(当前);
+  const 扣纸条 = 选项.扣纸条 !== false;
+  const 扣暂缓 = 选项.扣暂缓 !== false;
+  let 剩余轮数 = 规范.剩余轮数;
+  let 内容 = 规范.内容;
+  let 暂缓轮数 = 规范.暂缓轮数;
+  let 纸条到期 = false;
+  let 暂缓到期 = false;
+  if (扣纸条 && 剩余轮数 > 0) {
+    剩余轮数 -= 1;
+    if (剩余轮数 <= 0) {
+      剩余轮数 = 0;
+      内容 = '';
+      纸条到期 = true;
+    }
+  }
+  if (扣暂缓 && 暂缓轮数 > 0) {
+    暂缓轮数 -= 1;
+    if (暂缓轮数 <= 0) {
+      暂缓轮数 = 0;
+      暂缓到期 = true;
+    }
+  }
+  const 有变化 = 剩余轮数 !== 规范.剩余轮数 || 内容 !== 规范.内容 || 暂缓轮数 !== 规范.暂缓轮数;
+  return { 下一份: { 内容, 剩余轮数, 暂缓轮数 }, 纸条到期, 暂缓到期, 有变化 };
+}
+
+export function 读玩家纸条(): 玩家纸条 {
+  try {
+    return 规范化玩家纸条(useHost().vars.get({ type: 'chat' })?.[导演纸条键]);
+  } catch {
+    return 空玩家纸条();
+  }
+}
+
+export function 写玩家纸条(纸条: 玩家纸条): boolean {
+  const 规范 = 规范化玩家纸条(纸条);
+  try {
+    useHost().vars.update(variables => {
+      if (!规范.内容 && 规范.暂缓轮数 <= 0) delete variables[导演纸条键];
+      else variables[导演纸条键] = klona(规范);
+      return variables;
+    }, { type: 'chat' });
+    return true;
+  } catch (error) {
+    console.warn('[剧情导演] 保存玩家纸条失败:', error);
+    return false;
+  }
+}
+
 export function 读已剧终(): boolean {
   try {
     return !!loadMeta().已剧终;
