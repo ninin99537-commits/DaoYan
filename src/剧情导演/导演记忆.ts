@@ -488,7 +488,7 @@ export function 记忆压缩中(): boolean {
   return 异步压缩进行中;
 }
 
-/** 中止当前在途的后台记忆压缩请求（切聊天 / 删楼 / Swipe / 清空账本时调用） */
+/** 中止当前在途的后台记忆压缩与手动补压请求（切聊天 / 删楼 / Swipe / 清空账本时调用） */
 export function 中止内置记忆压缩(原因 = '楼层或聊天已变更'): void {
   if (当前压缩控制器) {
     try {
@@ -498,6 +498,15 @@ export function 中止内置记忆压缩(原因 = '楼层或聊天已变更'): v
       // 忽略
     }
     当前压缩控制器 = null;
+  }
+  if (手动补压控制器) {
+    try {
+      手动补压控制器.abort();
+      console.info(`[剧情导演·内置记忆] 已中止手动历史补压（${原因}）`);
+    } catch {
+      // 忽略
+    }
+    手动补压控制器 = null;
   }
 }
 
@@ -710,4 +719,346 @@ export async function 触发异步内置记忆压缩(输入: 异步压缩输入)
     if (当前压缩控制器 === controller) 当前压缩控制器 = null;
     异步压缩进行中 = false;
   }
+}
+
+// ---------------------------------------------------------------------------
+// 手动区间补压历史楼层（P8s：支持指定起止楼层、严格按批大小、每批实时落盘、断点续补与随时停止）
+// ---------------------------------------------------------------------------
+
+let 手动补压进行中 = false;
+let 手动补压控制器: AbortController | null = null;
+
+export function 手动补压是否进行中(): boolean {
+  return 手动补压进行中;
+}
+
+export function 停止手动补压(): boolean {
+  if (!手动补压控制器) return false;
+  try {
+    手动补压控制器.abort();
+  } catch {
+    // 忽略
+  }
+  return true;
+}
+
+/** 收集指定楼层区间 [起始楼层, 结束楼层] 内的所有非隐藏 AI 回复（并自动附带前一条用户行动） */
+export function 收集区间AI楼层(
+  host: Pick<Host, 'chat'>,
+  设置: Settings,
+  起始楼层: number,
+  结束楼层: number,
+): 待压缩楼层[] {
+  const 末层 = host.chat.lastMessageId();
+  if (末层 < 0) return [];
+  const 起 = Math.max(0, Math.min(末层, Math.floor(起始楼层)));
+  const 止 = Math.max(起, Math.min(末层, Math.floor(结束楼层)));
+  // 往前多读 1 层，保证起始 AI 楼前面紧邻的用户发言也能作为行动上下文带上
+  const 读起 = Math.max(0, 起 - 1);
+  const all = host.chat.messages(`${读起}-${止}`);
+  const filter = createTextFilter(设置.标签);
+  const out: 待压缩楼层[] = [];
+  for (let i = 0; i < all.length; i++) {
+    const m = all[i];
+    if (!m || m.role !== 'assistant' || m.is_hidden) continue;
+    if (m.message_id < 起 || m.message_id > 止) continue;
+    const 正文 = filter(m.message).trim();
+    if (!正文) continue;
+    let 用户输入 = '';
+    for (let j = i - 1; j >= 0; j--) {
+      if (all[j]?.role === 'user' && !all[j]?.is_hidden) {
+        用户输入 = filter(all[j].message).trim().slice(0, 300);
+        break;
+      }
+      if (all[j]?.role === 'assistant') break;
+    }
+    out.push({ 楼层: m.message_id, ...(用户输入 ? { 用户输入 } : {}), 正文 });
+  }
+  return out;
+}
+
+/**
+ * 按用户设定的「批大小」规划区间补压批次（纯函数）：
+ *   - 严格按 `批大小` 分组（不强行 4 层合一，避免长楼层补压失真）；
+ *   - `覆盖已有 = false`（默认断点续补）：跳过已被现有 DM 覆盖的楼层；
+ *   - `覆盖已有 = true`：区间内所有 AI 楼层均重新分批压缩。
+ */
+export function 规划区间补压批次(
+  ai楼层们: 待压缩楼层[],
+  已有记忆: 导演记忆条[] | undefined,
+  参数: { 批大小: number; 覆盖已有?: boolean },
+): { 待压组: 待压缩楼层[][]; 跳过数: number } {
+  const 批大小 = Math.max(1, Math.min(6, Math.round(参数.批大小 || 1)));
+  const 排序 = [...ai楼层们]
+    .filter(x => String(x?.正文 ?? '').trim().length > 0)
+    .sort((a, b) => a.楼层 - b.楼层);
+  const 已有 = 已有记忆 ?? [];
+
+  let 跳过数 = 0;
+  const 待选: 待压缩楼层[] = [];
+  for (const 楼 of 排序) {
+    const 已覆盖 =
+      !参数.覆盖已有 && 已有.some(条 => 条.起始楼层 <= 楼.楼层 && 楼.楼层 <= 条.结束楼层);
+    if (已覆盖) {
+      跳过数 += 1;
+      continue;
+    }
+    待选.push(楼);
+  }
+
+  const 待压组: 待压缩楼层[][] = [];
+  for (let i = 0; i < 待选.length; i += 批大小) {
+    待压组.push(待选.slice(i, i + 批大小));
+  }
+  return { 待压组, 跳过数 };
+}
+
+/**
+ * 合并手动补压产出的新条目：
+ *   - `覆盖冲突 = true` 时移除与新条区间重叠的旧 DM；若旧条起止楼层完全一致则沿用原 `DM` 编码，保护已有伏笔引用不悬空。
+ */
+export function 合并覆盖区间内置记忆(
+  旧列表: 导演记忆条[] | undefined,
+  新条: 导演记忆条,
+  选项: { 覆盖冲突?: boolean; 最大楼层?: number } = {},
+): 导演记忆条[] {
+  const 旧 = 旧列表 ?? [];
+  if (!选项.覆盖冲突) {
+    return 合并内置记忆(旧, [新条], 选项.最大楼层);
+  }
+  const 精确匹配 = 旧.find(条 => 条.起始楼层 === 新条.起始楼层 && 条.结束楼层 === 新条.结束楼层);
+  const 保留旧 = 旧.filter(
+    条 => 条.结束楼层 < 新条.起始楼层 || 条.起始楼层 > 新条.结束楼层,
+  );
+  const 拟入 = 精确匹配 ? { ...新条, 编码: 精确匹配.编码 } : 新条;
+  return 合并内置记忆(保留旧, [拟入], 选项.最大楼层);
+}
+
+export interface 补压进度 {
+  进行中: boolean;
+  已完成: number;
+  总批数: number;
+  成功数: number;
+  失败数: number;
+  跳过数: number;
+  当前范围: string;
+  最近编码: string;
+  已中止: boolean;
+  状态文本: string;
+}
+
+export interface 手动补压输入 {
+  host: Pick<Host, 'chat'>;
+  设置: Settings;
+  chatId: string;
+  起始楼层: number;
+  结束楼层: number;
+  覆盖已有?: boolean;
+  当前时间文本?: string;
+  主角名?: string;
+  读当前记忆: () => 导演记忆条[];
+  保存记忆: (新全量: 导演记忆条[]) => boolean;
+  onProgress?: (进度: 补压进度) => void;
+  /** 仅供单测注入假请求 */
+  发请求?: (messages: { role: 'system' | 'user'; content: string }[], signal: AbortSignal) => Promise<string>;
+}
+
+/**
+ * 按用户指定的 [起始楼层, 结束楼层] 逐批手动补压历史记忆：
+ *   - 每压完 1 批立即落盘（支持断点续补与随时停止）；
+ *   - 连续失败 3 次自动停止，防止错误 Key 空打几十轮；
+ *   - 完成后若启用了向量接口，自动后台把本次新增条目向量化存入 IndexedDB。
+ */
+export async function 手动补压区间内置记忆(输入: 手动补压输入): Promise<补压进度> {
+  const 规范聊ID = String(输入.chatId ?? '').trim();
+  if (!规范聊ID) {
+    const 错: 补压进度 = {
+      进行中: false,
+      已完成: 0,
+      总批数: 0,
+      成功数: 0,
+      失败数: 0,
+      跳过数: 0,
+      当前范围: '',
+      最近编码: '',
+      已中止: false,
+      状态文本: '当前聊天尚未保存（chatId 为空），无法补压记忆',
+    };
+    输入.onProgress?.(错);
+    return 错;
+  }
+  if (手动补压进行中) {
+    const 忙: 补压进度 = {
+      进行中: true,
+      已完成: 0,
+      总批数: 0,
+      成功数: 0,
+      失败数: 0,
+      跳过数: 0,
+      当前范围: '',
+      最近编码: '',
+      已中止: false,
+      状态文本: '已有补压任务正在进行中',
+    };
+    return 忙;
+  }
+
+  // 启动手动补压前先停掉在途的自动后台压缩，避免并发抢号
+  if (异步压缩进行中) 中止内置记忆压缩('启动手动历史补压');
+
+  const ai楼层们 = 收集区间AI楼层(输入.host, 输入.设置, 输入.起始楼层, 输入.结束楼层);
+  const { 待压组, 跳过数 } = 规划区间补压批次(ai楼层们, 输入.读当前记忆(), {
+    批大小: 输入.设置.导演.记忆压缩批大小,
+    覆盖已有: !!输入.覆盖已有,
+  });
+
+  const 进度: 补压进度 = {
+    进行中: 待压组.length > 0,
+    已完成: 0,
+    总批数: 待压组.length,
+    成功数: 0,
+    失败数: 0,
+    跳过数,
+    当前范围: '',
+    最近编码: '',
+    已中止: false,
+    状态文本:
+      待压组.length === 0
+        ? 跳过数 > 0
+          ? `所选区间内 ${跳过数} 层 AI 回复均已存在记忆（如需重压请勾选「覆盖区间内已有记忆」）`
+          : '所选楼层区间内没有可压缩的 AI 回复'
+        : `准备补压 ${待压组.length} 批（已跳过 ${跳过数} 层）…`,
+  };
+  输入.onProgress?.({ ...进度 });
+  if (待压组.length === 0) return 进度;
+
+  const controller = new AbortController();
+  手动补压控制器 = controller;
+  手动补压进行中 = true;
+  const 记忆配置 = 解析记忆接口配置(输入.设置);
+  const 新增列表: 导演记忆条[] = [];
+  let 连败 = 0;
+
+  try {
+    for (let idx = 0; idx < 待压组.length; idx++) {
+      if (controller.signal.aborted) {
+        进度.已中止 = true;
+        进度.状态文本 = `已停止补压（已保存 ${进度.成功数}/${进度.总批数} 批）`;
+        break;
+      }
+      const 此刻聊 = String(输入.host.chat.currentChatId() ?? '').trim();
+      if (!此刻聊 || 此刻聊 !== 规范聊ID) {
+        进度.已中止 = true;
+        进度.状态文本 = `已切换聊天，补压自动停止（已保存 ${进度.成功数}/${进度.总批数} 批）`;
+        break;
+      }
+
+      const 组 = 待压组[idx];
+      const 起 = 组[0].楼层;
+      const 止 = 组[组.length - 1].楼层;
+      const 范围文 = 止 > 起 ? `#${起}~#${止}` : `#${起}`;
+      const 当前全量 = 输入.读当前记忆();
+      const 精确旧 = 输入.覆盖已有
+        ? 当前全量.find(条 => 条.起始楼层 === 起 && 条.结束楼层 === 止)
+        : undefined;
+      const 批次: 待压缩批次 = {
+        楼层们: 组,
+        起始楼层: 起,
+        结束楼层: 止,
+        编码: 精确旧 ? 精确旧.编码 : 签发下一个DM编码(当前全量),
+      };
+      const 源指纹 = 计算批次指纹(组);
+
+      进度.当前范围 = 范围文;
+      进度.状态文本 = `正在补压 ${范围文}（第 ${idx + 1}/${进度.总批数} 批）…`;
+      输入.onProgress?.({ ...进度 });
+
+      try {
+        const messages = 构造记忆压缩提示词(批次, {
+          当前时间文本: 输入.当前时间文本,
+          主角名: 输入.主角名,
+        });
+        const raw = 输入.发请求
+          ? await 输入.发请求(messages, controller.signal)
+          : await chatCompletion(messages, {
+              config: 记忆配置,
+              temperature: 记忆配置.温度,
+              max_tokens: 记忆配置.最大token,
+              signal: controller.signal,
+              标签: '剧情导演·历史补压',
+            });
+
+        if (controller.signal.aborted) {
+          进度.已中止 = true;
+          进度.状态文本 = `已停止补压（已保存 ${进度.成功数}/${进度.总批数} 批）`;
+          break;
+        }
+        const 完后聊 = String(输入.host.chat.currentChatId() ?? '').trim();
+        const 此刻末层 = 输入.host.chat.lastMessageId();
+        if (!完后聊 || 完后聊 !== 规范聊ID || 此刻末层 < 止 || !核验批次指纹未变(输入.host, 输入.设置, 源指纹)) {
+          进度.已中止 = true;
+          进度.状态文本 = `楼层或聊天已变更，停止补压（已保存 ${进度.成功数}/${进度.总批数} 批）`;
+          break;
+        }
+
+        const 条 = 解析记忆压缩结果(raw, 批次);
+        if (!条) {
+          连败 += 1;
+          进度.失败数 += 1;
+          记记忆压缩失败(`补压 ${范围文} 返回非合法 JSON`);
+        } else {
+          const 最新全量 = 合并覆盖区间内置记忆(输入.读当前记忆(), 条, {
+            覆盖冲突: !!输入.覆盖已有,
+            最大楼层: 此刻末层,
+          });
+          const 落盘成功 = 输入.保存记忆(最新全量);
+          if (落盘成功) {
+            连败 = 0;
+            重置记忆失败状态();
+            进度.成功数 += 1;
+            进度.最近编码 = 条.编码;
+            新增列表.push(条);
+          } else {
+            连败 += 1;
+            进度.失败数 += 1;
+          }
+        }
+      } catch (error) {
+        if (controller.signal.aborted) {
+          进度.已中止 = true;
+          进度.状态文本 = `已停止补压（已保存 ${进度.成功数}/${进度.总批数} 批）`;
+          break;
+        }
+        连败 += 1;
+        进度.失败数 += 1;
+        const 原因 = error instanceof Error ? error.message : String(error);
+        记记忆压缩失败(`补压 ${范围文}: ${原因}`);
+        console.warn(`[剧情导演·历史补压] ${范围文} 失败:`, 原因);
+      }
+
+      进度.已完成 = idx + 1;
+      if (连败 >= 记忆失败熔断阈值) {
+        进度.状态文本 = `连续失败 ${连败} 次已自动停止（已保存 ${进度.成功数}/${进度.总批数} 批，请检查记忆接口）`;
+        输入.onProgress?.({ ...进度 });
+        break;
+      }
+      输入.onProgress?.({ ...进度 });
+    }
+
+    if (!进度.已中止 && 连败 < 记忆失败熔断阈值) {
+      进度.状态文本 =
+        进度.失败数 > 0
+          ? `补压结束：成功 ${进度.成功数} 批，失败 ${进度.失败数} 批，跳过 ${进度.跳过数} 层`
+          : `补压完成：共新增/更新 ${进度.成功数} 条记忆（跳过 ${进度.跳过数} 层）`;
+    }
+    if (新增列表.length > 0 && 向量接口已启用(输入.设置)) {
+      void 后台补算记忆向量(新增列表, 输入.设置.向量接口);
+    }
+  } finally {
+    if (手动补压控制器 === controller) 手动补压控制器 = null;
+    手动补压进行中 = false;
+    进度.进行中 = false;
+    输入.onProgress?.({ ...进度 });
+  }
+  return 进度;
 }

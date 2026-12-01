@@ -15,7 +15,7 @@ import { createTextFilter } from '../共用/楼层标签过滤';
 import type { Settings, 导演账本, 记忆审计 } from './schema';
 import { 解析召回 } from './证据链';
 import { 挑镜头外候选, 渲染镜头外块, type 镜头外候选 } from './镜头外';
-import { 渲染书纲块, 需要生成书纲, type 书纲覆盖 } from './书纲';
+import { 渲染书纲块, 需要生成书纲, 判定已有历史上下文, 新档书纲顺延轮数, type 书纲覆盖 } from './书纲';
 import { 构建账本不知情表, 合并不知情表, 解析不知情, 渲染证据来源 } from './知情';
 import type { 玩家纸条 } from './运行状态';
 
@@ -300,6 +300,10 @@ export async function 采集本轮输入(
         Number(账本.已分析轮数) || 0,
         设置.导演.接管轮数,
         账本.章回?.进度 === '收束' || !!账本.收官请求 || !!账本.已剧终,
+        {
+          已有历史上下文: 判定已有历史上下文(账本, anchorFloor, 记忆.索引项.length),
+          新档延后轮数: 新档书纲顺延轮数,
+        },
       ),
       请求重写: !!书纲覆盖?.请求重写,
       否决: 书纲覆盖?.否决 ?? {},

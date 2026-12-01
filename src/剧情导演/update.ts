@@ -25,7 +25,7 @@ import {
   消费玩家纸条,
   写聊天内置记忆,
 } from './运行状态';
-import { 需要生成书纲, type 书纲覆盖 } from './书纲';
+import { 需要生成书纲, 判定已有历史上下文, 新档书纲顺延轮数, type 书纲覆盖 } from './书纲';
 import type { Settings } from './schema';
 import { useHost } from './host';
 import { sync编剧备忘, sync本幕指令 } from './注入';
@@ -229,6 +229,7 @@ export function 选择本轮温度(
   书纲覆盖: 书纲覆盖 | null | undefined,
   settings: Settings,
   暂缓催戏 = false,
+  书纲选项?: { 已有历史上下文?: boolean; 新档延后轮数?: number },
 ): { 温度: number; 原因: string } {
   const 对账 = settings.接口.对账温度;
   const 创作 = settings.接口.温度;
@@ -241,7 +242,7 @@ export function 选择本轮温度(
     return { 温度: 对账, 原因: '冷启动·仅记账' };
   }
   const 收尾中 = 账本.章回?.进度 === '收束' || !!账本.收官请求 || !!账本.已剧终;
-  const 写书纲 = 需要生成书纲(账本.书纲 ?? null, 书纲覆盖, 已分析, 接管, 收尾中);
+  const 写书纲 = 需要生成书纲(账本.书纲 ?? null, 书纲覆盖, 已分析, 接管, 收尾中, 书纲选项);
   const 开新章 = !账本.章回 || 账本.章回.进度 === '已完结' || (!账本.章回.契约 && !!账本.当前指令);
   if (!写书纲 && !开新章) {
     return { 温度: 对账, 原因: '常规对账与契约维护' };
@@ -345,7 +346,10 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
     });
     const 预期锚点 = recent[recent.length - 1].message_id;
     const 预期新楼层 = 预期锚点 > (Number(data.处理到楼层) || 0);
-    const 本轮温度 = 选择本轮温度(data, 书纲覆盖, settings, 玩家纸条.暂缓轮数 > (预期新楼层 ? 1 : 0));
+    const 本轮温度 = 选择本轮温度(data, 书纲覆盖, settings, 玩家纸条.暂缓轮数 > (预期新楼层 ? 1 : 0), {
+      已有历史上下文: 判定已有历史上下文(data, 预期锚点, 取.输入.索引项.length),
+      新档延后轮数: 新档书纲顺延轮数,
+    });
     console.info(`[剧情导演] 开始推进 (使用最近 ${recent.length} 条回复: #${recent.map(message => message.message_id).join(', #')} · 温度 ${本轮温度.温度} [${本轮温度.原因}])`);
     // 可观测性: "什么时候在更新" 主要由**球**(呼吸环)回答; 这条 info 受四档闸门管, 默认不出声, 设成「全部」才每轮两条
     toastInfo(`外部编剧正在编排本幕…（最近 ${recent.length} 条回复）`, '剧情导演');
@@ -430,6 +434,7 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       // P8p：无可用记忆条目（未装 ACU 且内置记忆关闭/尚空）时放宽无编号楼层证据，防止伏笔/死亡/倒戈永久卡死
       无外部记忆: !!取.输入.无可用记忆,
       书纲重写: !!书纲覆盖.请求重写,
+      书纲覆盖,
       // 平静期/平静刚结束: 那道旧指令没下发过, 不能把"没演"记成未执行(会拖垮指令执行率)
       平静,
       上一道未下发,

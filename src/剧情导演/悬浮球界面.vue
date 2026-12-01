@@ -1566,6 +1566,21 @@
             <template v-if="设置.导演.记忆来源 === '自动' || 设置.导演.记忆来源 === '内置记忆'">
               <label class="dj-field inline">出窗压缩批大小（每 N 条出窗回复压 1 条）<input v-model.number="设置.导演.记忆压缩批大小" type="number" min="1" max="6" /></label>
               <p class="dj-hint">最新几层由导演直读原文；旧楼层滚出直读窗口并攒够 N 条后，后台异步压成 ~200~380 字编剧事实卡（单层 1,500 字以上建议设 1，记忆本体全量保留、按需调档）。</p>
+              <div class="dj-inline">
+                <label class="dj-field inline">补压起始楼层<input v-model.number="补压起始层" type="number" min="0" /></label>
+                <label class="dj-field inline">结束楼层<input v-model.number="补压结束层" type="number" min="0" /></label>
+                <button class="dj-btn dj-mini" :disabled="补压中" @click="快捷填补压区间('最新')">填到最新楼</button>
+                <button class="dj-btn dj-mini" :disabled="补压中" @click="快捷填补压区间('窗口前')">填到窗口前</button>
+              </div>
+              <div class="dj-inline">
+                <label class="dj-check"><input type="checkbox" v-model="补压覆盖已有" :aria-checked="!!补压覆盖已有" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>覆盖区间内已有记忆</label>
+                <button class="dj-btn" :disabled="补压中 || !记忆接口诊断.可用" @click="点击开始补压">{{ 补压中 ? '补压中…' : '补压历史楼层' }}</button>
+                <button v-if="补压中" class="dj-btn danger" @click="点击停止补压">停止补压</button>
+              </div>
+              <p v-if="补压状态" :class="补压状态.失败数 > 0 && !补压状态.进行中 ? 'dj-err-line' : 'dj-ok-line'">
+                <span>{{ 补压状态.状态文本 }}</span>
+              </p>
+              <p class="dj-hint">只挑区间内的 AI 回复并自动带上相邻用户发言；填 1 开始会自动跳过第 0 层开场白（要压开场白可填 0）。每批完成立刻落盘，支持中途停止与断点续补；严格按上方「批大小」分组，也适合没用过导演的老聊天先补齐再开跑。</p>
               <label class="dj-check"><input type="checkbox" v-model="设置.记忆接口.独立配置" :aria-checked="!!设置.记忆接口.独立配置" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>为内置记忆单独配置模型 / 接口（推荐配便宜快模型）</label>
               <template v-if="设置.记忆接口.独立配置">
                 <label class="dj-field">记忆接口地址<input v-model="设置.记忆接口.地址" class="dj-input" placeholder="留空自动沿用主导演接口地址" /></label>
@@ -1722,13 +1737,13 @@ import {
 } from './state';
 
 import { 档位标准, 类型标准, 取命运规则, 跳过本幕 as 跳过本幕规则 } from './引擎规则';
-import { 伏笔时间轴 } from './取料';
+import { 伏笔时间轴, 最新AI回复楼层 } from './取料';
 import { 取到期伏笔 } from './证据链';
 import { fetchModelList, 诊断接口配置, 测试连接, 测试向量连接, 向量模型列表基址, 直连是否已降级, 重置直连降级, type 测试连接结果 } from './api';
 import { 计算判据, 终值日志行 } from './指标';
 import { 章回受管, 章回键, 伏笔受管, 伏笔键, 裂缝受管, 裂缝键, 暗钟受管, 暗钟键, 错位受管, 错位键, 因果债受管, 因果债键, 诱惑受管, 诱惑键, 两难受管, 两难键, 试探受管, 试探键, 切换揭开, 折叠中, 折叠文案, 揭开提示 } from './防剧透';
 import { 落定剧终, 解除剧终, 请求收官 } from './快照';
-import { 读书纲覆盖, 写书纲覆盖, 读玩家纸条, 写玩家纸条, type 玩家纸条 as 玩家纸条类型 } from './运行状态';
+import { 读书纲覆盖, 写书纲覆盖, 读玩家纸条, 写玩家纸条, 读聊天内置记忆, 写聊天内置记忆, type 玩家纸条 as 玩家纸条类型 } from './运行状态';
 import { 挂靠伏笔, 规范化书纲覆盖, type 书纲覆盖 as 书纲覆盖类型 } from './书纲';
 import { 是终态 } from './字段表';
 import { 提交账本变更 } from './账本变更';
@@ -1742,7 +1757,7 @@ import { 使用面板机制 } from '../共用/面板机制';
 // 列表类设置的文本 → 名单: 三家统一按换行切(逗号/顿号不再当分隔符)
 import { 解析名单 } from '../共用/世界书排除';
 import { 伏笔状态列表, 冲突阶段列表, 弧线阶段列表, 偏离度列表, 记忆来源列表, 节拍列表, 类型列表, 裂缝阶段列表, 两难状态列表, 倒计时状态列表, 错位状态列表, 因果债状态列表, 暴露阶段列表, 诱惑状态列表, 局势退路状态列表, type 伏笔状态, type 冲突阶段, type 死亡抉择, type 判据, type 伏笔, type 证据引用, type 章义务, type 裂缝阶段, type 两难状态, type 倒计时状态, type 错位状态, type 因果债状态, type 暴露阶段, type 诱惑状态, type 局势退路状态 } from './schema';
-import { 解析记忆接口配置, 读记忆运行状态, 重置记忆失败状态, type 记忆运行状态 } from './导演记忆';
+import { 解析记忆接口配置, 读记忆运行状态, 重置记忆失败状态, 手动补压区间内置记忆, 停止手动补压, type 记忆运行状态, type 补压进度 } from './导演记忆';
 import { 读向量运行状态, 重置向量失败状态, 读向量缓存条数, 清空向量缓存, type 向量运行状态 } from './记忆向量';
 import { 判定达成 } from './章契约';
 import { 导出账本备份文本, 解析账本备份文本 } from './数据备份';
@@ -2401,6 +2416,41 @@ function 重置记忆熔断() {
   重置记忆失败状态();
   记忆状态版本号.value += 1;
 }
+const 补压起始层 = ref(1);
+const 补压结束层 = ref(0);
+const 补压覆盖已有 = ref(false);
+const 补压中 = ref(false);
+const 补压状态 = ref<补压进度 | null>(null);
+function 快捷填补压区间(模式: '最新' | '窗口前') {
+  try {
+    const host = useHost();
+    const 已有 = 读聊天内置记忆();
+    const 已有最大 = 已有.reduce((m, 条) => Math.max(m, Number(条.结束楼层) || 0), 0);
+    const 最新AI = 最新AI回复楼层(host);
+    const 末层 = 最新AI >= 0 ? 最新AI : Math.max(0, host.chat.lastMessageId());
+    if (模式 === '窗口前') {
+      const 窗口 = Math.max(1, Number(设置.value.导演.读取最近回复数) || 3);
+      const ai们 = host.chat
+        .messages(`0-${末层}`, { role: 'assistant' })
+        .filter(m => !m.is_hidden && m.message_id > 0);
+      const 窗口前末 = ai们.length > 窗口 ? ai们[ai们.length - 窗口 - 1].message_id : 0;
+      补压起始层.value = 补压覆盖已有.value ? 1 : Math.max(1, 已有最大 + 1);
+      补压结束层.value = Math.max(补压起始层.value, 窗口前末);
+    } else {
+      补压起始层.value = 补压覆盖已有.value ? 1 : Math.max(1, 已有最大 > 0 && 已有最大 < 末层 ? 已有最大 + 1 : 1);
+      补压结束层.value = Math.max(补压起始层.value, 末层);
+    }
+  } catch {
+    // 忽略
+  }
+}
+watch(
+  () => [打开.value, 账本.value.锚点楼层],
+  ([开]) => {
+    if (开 && 补压结束层.value === 0 && !补压中.value) 快捷填补压区间('最新');
+  },
+  { immediate: true },
+);
 const 向量拉取中 = ref(false);
 const 向量测试中 = ref(false);
 const 向量测试结果 = ref<{ 可用: boolean; 维度?: number; 提示: string } | null>(null);
@@ -2769,6 +2819,55 @@ async function 点击测试记忆连接() {
   } finally {
     记忆测试中.value = false;
   }
+}
+async function 点击开始补压() {
+  if (补压中.value) return;
+  立即保存设置(设置.value);
+  const host = useHost();
+  const chatId = String(host.chat.currentChatId() ?? '').trim();
+  const 起 = Math.max(0, Math.floor(Number(补压起始层.value) || 0));
+  const 止 = Math.max(起, Math.floor(Number(补压结束层.value) || 0));
+  补压中.value = true;
+  try {
+    const 终 = await 手动补压区间内置记忆({
+      host,
+      设置: 设置.value,
+      chatId,
+      起始楼层: 起,
+      结束楼层: 止,
+      覆盖已有: !!补压覆盖已有.value,
+      当前时间文本: 账本.value.世界时间?.文本,
+      主角名: 账本.value.当前视角 || host.persona.name() || undefined,
+      读当前记忆: () => {
+        const 聊记 = 读聊天内置记忆();
+        return 聊记.length > 0 ? 聊记 : (stateStore.data.内置记忆 ?? []);
+      },
+      保存记忆: 新全量 => {
+        const 成功 = 写聊天内置记忆(新全量);
+        if (成功) {
+          stateStore.data = { ...stateStore.data, 内置记忆: 新全量 };
+        }
+        return 成功;
+      },
+      onProgress: 进 => {
+        补压状态.value = 进;
+        记忆状态版本号.value += 1;
+      },
+    });
+    补压状态.value = 终;
+    if (终.成功数 > 0) {
+      刷新向量缓存数();
+      toastSuccess(终.状态文本, '剧情导演');
+    } else if (终.失败数 > 0) {
+      toastWarning(终.状态文本, '剧情导演');
+    }
+  } finally {
+    补压中.value = false;
+    记忆状态版本号.value += 1;
+  }
+}
+function 点击停止补压() {
+  停止手动补压();
 }
 async function 拉取向量模型() {
   向量拉取中.value = true;
