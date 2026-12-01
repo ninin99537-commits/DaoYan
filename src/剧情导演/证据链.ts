@@ -15,10 +15,17 @@ import { 是终态, 是未结束伏笔 } from './字段表';
 // 证据的可用性
 // ---------------------------------------------------------------------------
 
-/** 一条证据是否"可用": 有 AM 引用、且定位状态不是待核 */
+/**
+ * 一条证据是否"可用":
+ *   - 带 AM/DM 引用: 定位状态不是「待核」即算可用;
+ *   - 无外部记忆编号(无 ACU 且未建 DM 时模型把 记忆引用 留空): 只要带有效楼层 + 公开摘要且已被代码标为「已核」即算可用(2026-12-02 P8p)。
+ */
 export function 证据可用(证据: 证据引用 | null | undefined): boolean {
   if (!证据) return false;
-  if (!String(证据.记忆引用 ?? '').trim()) return false;
+  const 有引用 = !!String(证据.记忆引用 ?? '').trim();
+  if (!有引用) {
+    return 证据.定位 === '已核' && Number(证据.楼层) > 0 && !!String(证据.公开摘要 ?? '').trim();
+  }
   return 证据.定位 !== '待核';
 }
 
@@ -27,12 +34,25 @@ export function 证据可用(证据: 证据引用 | null | undefined): boolean {
  *
  * 必须在**状态守卫之前**跑: 刚发生的事(砸电台/当场死亡)还没有 AM 纪要, 若等盖章(在守卫之后)
  * 再标就已经晚了 —— 那一轮已经被降级成'待兑现'了。
+ *
+ * P8p(2026-12-02): 当聊天没有外部记忆可用(`允许无编号兜底=true`)且证据无 AM/DM 编号但带有效楼层与公开摘要时,
+ * 也直接标成「已核」, 避免无 ACU 用户所有伏笔/死亡/倒戈永久卡死在「待核」。
  */
-export function 标正文证据(列表: 证据引用[] | undefined, 正文楼层: number[] = []): 证据引用[] | undefined {
+export function 标正文证据(
+  列表: 证据引用[] | undefined,
+  正文楼层: number[] = [],
+  允许无编号兜底 = false,
+): 证据引用[] | undefined {
   if (!列表) return 列表;
   const 集 = new Set(正文楼层.map(Number).filter(号 => Number.isFinite(号) && 号 > 0));
-  if (集.size === 0) return 列表;
-  return 列表.map(证 => (集.has(Number(证.楼层)) ? { ...证, 定位: '已核', 待核原因: '' } : 证));
+  if (集.size === 0 && !允许无编号兜底) return 列表;
+  return 列表.map(证 => {
+    if (集.has(Number(证.楼层))) return { ...证, 定位: '已核', 待核原因: '' };
+    if (允许无编号兜底 && !String(证.记忆引用 ?? '').trim() && Number(证.楼层) > 0 && !!String(证.公开摘要 ?? '').trim()) {
+      return { ...证, 定位: '已核', 待核原因: '' };
+    }
+    return 证;
+  });
 }
 
 /** 统计一组证据里可用/待核各几条(审计指标用) */
@@ -496,6 +516,7 @@ export function 盖章证据(
   失败原因 = '',
   正文楼层: number[] = [],
   本轮请求?: string[],
+  允许无编号兜底 = false,
 ): 导演账本 {
   const 已核 = new Set(已核引用.map(x => String(x ?? '').trim().toUpperCase()).filter(Boolean));
   const 歧义 = new Set(歧义引用.map(x => String(x ?? '').trim().toUpperCase()).filter(Boolean));
@@ -509,7 +530,12 @@ export function 盖章证据(
     const ref = String(证.记忆引用 ?? '').trim().toUpperCase();
     // 正文证据优先: 它就在本轮读过的正文里, 与"纪要有没有生成"无关
     if (正文集.has(Number(证.楼层))) return { ...证, 定位: '已核', 待核原因: '' };
-    if (!ref) return { ...证, 定位: '待核', 待核原因: '证据没有 AM 引用, 无法定位' };
+    if (!ref) {
+      if (允许无编号兜底 && Number(证.楼层) > 0 && !!String(证.公开摘要 ?? '').trim()) {
+        return { ...证, 定位: '已核', 待核原因: '' };
+      }
+      return { ...证, 定位: '待核', 待核原因: '证据没有 AM/DM 引用, 无法定位' };
+    }
     // 这一轮根本没去调它的档 → **保留原判定**(连"读取失败"也不会误伤没请求过的引用)
     if (请求集 && !请求集.has(ref)) return 证;
     if (失败原因) return { ...证, 定位: '待核', 待核原因: `本轮记忆读取失败: ${失败原因}` };

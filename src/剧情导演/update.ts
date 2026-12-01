@@ -4,7 +4,8 @@
 import { chatCompletion, maskBaseUrl, 诊断接口配置 } from './api';
 import { getSettings } from './settings';
 import { useDeathStore, useDebugStore, useStateStore, useUpdatingStore } from './state';
-import { loadData, discardSnapshotAt, 保存推进结果 } from './快照';
+import { loadData, saveData, discardSnapshotAt, 保存推进结果 } from './快照';
+import { 合并内置记忆, 消费待合并内置记忆, 触发异步内置记忆压缩 } from './导演记忆';
 // 熔断/离线 + 书纲覆盖 + 玩家纸条的读写都在 运行状态.ts —— 从那边直接拿, 免得同一模块经"快照的转发"又走一条路
 import {
   读离线状态,
@@ -301,6 +302,11 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       return;
     }
     let data = loadData();
+    // P8p：合并上一轮后台异步压缩完成、尚未落盘的导演内置记忆（按当前末层裁剪防删楼残留）
+    const 发起前待并 = 消费待合并内置记忆(发起聊天 ?? '', Math.max(0, useHost().chat.lastMessageId()));
+    if (发起前待并.length > 0) {
+      data = { ...data, 内置记忆: 合并内置记忆(data.内置记忆, 发起前待并, Math.max(0, useHost().chat.lastMessageId())) };
+    }
     // F 剧终停引擎: 剧终后自动路径整体跳过(不调引擎、不注入); 手动推进也拦, 出口是面板「清除已剧终」
     if (data.已剧终) {
       if (force) toastWarning('剧情导演: 已剧终——如需继续, 请先在面板点「清除已剧终」', '剧情导演');
@@ -413,6 +419,8 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
             .filter(Boolean),
         ),
       ],
+      // P8p：无可用记忆条目（未装 ACU 且内置记忆关闭/尚空）时放宽无编号楼层证据，防止伏笔/死亡/倒戈永久卡死
+      无外部记忆: !!取.输入.无可用记忆,
       书纲重写: !!书纲覆盖.请求重写,
       // 平静期/平静刚结束: 那道旧指令没下发过, 不能把"没演"记成未执行(会拖垮指令执行率)
       平静,
@@ -694,6 +702,7 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       取.输入.记忆审计.失败原因,
       取.输入.recent.map(条 => 条.message_id),
       [...取.输入.已读引用, ...取.输入.记忆审计.缺失],
+      !!取.输入.无可用记忆,
     );
     // 纠偏 · 镜头外推进的真实链路: 候选不是"渲染完就算了" —— 这里对它逐条校验,
     // 不合规的记进拒绝与构造.调整(写账与面板均可见), 并把节流用的 `最后推进幕` 推进到当前幕。
@@ -794,6 +803,12 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       账本.待决死亡 = data.待决死亡;
       账本.死亡抉择 = '';
     }
+
+    // P8p：落盘前合并推进期间到达的异步内置记忆，并按 anchorFloor 裁剪，保证删楼回滚绝无未来记忆残留
+    const 推进中待并 = 消费待合并内置记忆(发起聊天 ?? '', anchorFloor);
+    const 合并后内置 = 合并内置记忆(data.内置记忆, 推进中待并, anchorFloor);
+    if (合并后内置.length > 0) 账本.内置记忆 = 合并后内置;
+    else delete 账本.内置记忆;
 
     const 落盘 = 保存推进结果(账本, anchorFloor);
     const stateStore = useStateStore();
@@ -922,6 +937,32 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       ? `编排完成：第 ${落盘.数据.章回!.章号} 章（${落盘.数据.章回!.契约!.义务.length} 条义务）· 用时 ${用时秒}s`
       : `已记账（冷启动 第 ${落盘.数据.已分析轮数}/${Math.max(1, 下令轮 - 1)} 轮 · 第 ${下令轮} 轮起下令）· 用时 ${用时秒}s`;
     toastSuccess(`剧情导演: ${完成文案}`, '剧情导演');
+
+    // P8p：若本轮使用「导演内置记忆」（显式选择，或自动模式下未检测到 ACU），
+    // 在推进完成后后台异步压缩滚出直读窗口的旧楼层（零串行延迟，绝不写进主 AI 世界书）
+    if (取.输入.记忆来源 === '内置记忆') {
+      const 当前视角名 = String(落盘.数据.当前视角 ?? '').trim();
+      void 触发异步内置记忆压缩({
+        host: useHost(),
+        设置: 此刻,
+        chatId: 发起聊天 ?? '',
+        锚点楼层: anchorFloor,
+        清空层: Number(data.清空层) || 0,
+        已有记忆: 落盘.数据.内置记忆 ?? [],
+        当前时间文本: 落盘.数据.世界时间?.文本,
+        主角名: 当前视角名 || undefined,
+        正在推进: () => isUpdating,
+        安全落盘: 新条 => {
+          const 现账 = stateStore.data;
+          const 现锚 = Number(现账.锚点楼层) || 0;
+          if (现锚 < 新条.结束楼层) return;
+          const 并后 = 合并内置记忆(现账.内置记忆, [新条], 现锚);
+          const 新账: 导演账本 = { ...现账, 内置记忆: 并后 };
+          stateStore.data = 新账;
+          saveData(新账);
+        },
+      });
+    }
   } catch (error) {
     if (abortSignal.aborted) {
       // v2.8.5 D7: 中断是用户操作, 不是失败 —— 记进备注, 不写 error(恒定假红会训练人忽略报错)

@@ -1519,6 +1519,98 @@
           </div>
 
           <div class="dj-card">
+            <div class="dj-card-h">导演记忆（支持无 ACU 独立运行）</div>
+            <div class="dj-ctl-field">
+              <span class="dj-ctl-lab">记忆来源<span class="dj-ctl-readout">{{ 设置.导演.记忆来源 }}</span></span>
+              <div class="dj-ctl-dd">
+                <button
+                  class="dj-select dj-ctl-dd-btn"
+                  aria-haspopup="listbox"
+                  :aria-expanded="打开的下拉 === '记忆来源'"
+                  @click="切下拉('记忆来源')"
+                  @keydown.esc="打开的下拉 = ''"
+                >
+                  <span class="dj-ctl-val">{{ 设置.导演.记忆来源 }}</span><span class="dj-ctl-caret" aria-hidden="true"></span>
+                </button>
+                <ul v-if="打开的下拉 === '记忆来源'" class="dj-ctl-list" role="listbox" aria-label="记忆来源">
+                  <li
+                    v-for="源 in 记忆来源列表"
+                    :key="源"
+                    role="option"
+                    tabindex="0"
+                    :aria-selected="源 === 设置.导演.记忆来源"
+                    @click="选下拉(() => { 设置.导演.记忆来源 = 源; })"
+                    @keydown.enter.prevent="选下拉(() => { 设置.导演.记忆来源 = 源; })"
+                    @keydown.space.prevent="选下拉(() => { 设置.导演.记忆来源 = 源; })"
+                    @keydown.down.prevent="移到相邻项($event, 1)"
+                    @keydown.up.prevent="移到相邻项($event, -1)"
+                  >{{ 源 }}</li>
+                </ul>
+              </div>
+            </div>
+            <p class="dj-hint">
+              <b>自动（默认）</b>：检测到 ACU 纪要时直接复用；未装 ACU 时自动启用导演内置记忆（DM0001）。
+              <b>内置记忆</b>：强制只用导演专用编剧记忆（只给导演看、绝不写进主 AI 世界书、删楼自动回滚）。
+              <b>关闭</b>：纯靠账本与最近正文，证据守卫自动放宽为「楼层+摘要」不卡死。
+            </p>
+            <p class="dj-muted">
+              当前聊天已归档 <b>{{ (账本.内置记忆 || []).length }}</b> 条导演内置记忆
+              <template v-if="账本.记忆审计?.来源"> · 上轮实际记忆源：<b>{{ 账本.记忆审计.来源 }}</b></template>
+            </p>
+            <template v-if="设置.导演.记忆来源 === '自动' || 设置.导演.记忆来源 === '内置记忆'">
+              <label class="dj-field inline">出窗压缩批大小（每 N 条出窗回复压 1 条）<input v-model.number="设置.导演.记忆压缩批大小" type="number" min="1" max="6" /></label>
+              <p class="dj-hint">最新几层由导演直读原文；旧楼层滚出直读窗口并攒够 N 条后，后台异步压缩成 ~150 字编剧事实卡，不增加等待时间。</p>
+              <label class="dj-check"><input type="checkbox" v-model="设置.记忆接口.独立配置" :aria-checked="!!设置.记忆接口.独立配置" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>为内置记忆单独配置模型 / 接口（推荐配便宜快模型）</label>
+              <template v-if="设置.记忆接口.独立配置">
+                <label class="dj-field">记忆接口地址<input v-model="设置.记忆接口.地址" class="dj-input" placeholder="留空自动沿用主导演接口地址" /></label>
+                <label class="dj-field">记忆接口密钥<input v-model="设置.记忆接口.密钥" class="dj-input" type="password" placeholder="留空自动沿用主导演接口密钥" /></label>
+                <div class="dj-ctl-field">
+                  <span class="dj-ctl-lab">记忆模型</span>
+                  <div class="dj-ctl-dd">
+                    <button
+                      class="dj-select dj-ctl-dd-btn"
+                      aria-haspopup="listbox"
+                      :aria-expanded="打开的下拉 === '记忆模型'"
+                      @click="切下拉('记忆模型')"
+                      @keydown.esc="打开的下拉 = ''"
+                    >
+                      <span class="dj-ctl-val">{{ 设置.记忆接口.模型 || '（留空沿用主导演模型）' }}</span><span class="dj-ctl-caret" aria-hidden="true"></span>
+                    </button>
+                    <ul v-if="打开的下拉 === '记忆模型'" class="dj-ctl-list" role="listbox" aria-label="记忆模型列表">
+                      <li
+                        v-for="m in 设置.记忆接口.模型列表"
+                        :key="m"
+                        role="option"
+                        tabindex="0"
+                        :aria-selected="m === 设置.记忆接口.模型"
+                        @click="选下拉(() => (设置.记忆接口.模型 = m))"
+                        @keydown.enter.prevent="选下拉(() => (设置.记忆接口.模型 = m))"
+                        @keydown.space.prevent="选下拉(() => (设置.记忆接口.模型 = m))"
+                        @keydown.down.prevent="移到相邻项($event, 1)"
+                        @keydown.up.prevent="移到相邻项($event, -1)"
+                      >{{ m }}</li>
+                      <li v-if="!(设置.记忆接口.模型列表 || []).length" class="dj-muted">还没有模型列表：点「获取记忆模型」</li>
+                    </ul>
+                  </div>
+                  <input v-model="设置.记忆接口.模型" class="dj-input" placeholder="留空沿用主导演模型，建议填 Flash / DeepSeek 等快模型" />
+                </div>
+                <div class="dj-inline">
+                  <button class="dj-btn" :disabled="记忆拉取中" @click="拉取记忆模型">{{ 记忆拉取中 ? '拉取中…' : '获取记忆模型' }}</button>
+                  <button class="dj-btn" :disabled="记忆测试中" @click="点击测试记忆连接">{{ 记忆测试中 ? '测试中…' : '测试记忆接口' }}</button>
+                  <label class="dj-field inline">最大token<input v-model.number="设置.记忆接口.最大token" type="number" min="512" max="65536" /></label>
+                  <label class="dj-field inline">温度<input v-model.number="设置.记忆接口.温度" type="number" step="0.1" min="0" max="2" /></label>
+                  <label class="dj-check"><input type="checkbox" v-model="设置.记忆接口.流式" :aria-checked="!!设置.记忆接口.流式" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>流式</label>
+                  <label class="dj-check"><input type="checkbox" v-model="设置.记忆接口.直连" :aria-checked="!!设置.记忆接口.直连" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>直连</label>
+                </div>
+                <p v-if="!记忆接口诊断.可用" class="dj-err-line"><span>{{ 记忆接口诊断.提示 }}</span></p>
+                <p v-if="记忆测试结果" :class="记忆测试结果.可用 ? 'dj-ok-line' : 'dj-err-line'">
+                  <span>[{{ 记忆测试结果.类别 }}] {{ 记忆测试结果.提示 }}</span>
+                </p>
+              </template>
+            </template>
+          </div>
+
+          <div class="dj-card">
             <div class="dj-card-h">提示词</div>
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.预填充" :aria-checked="!!设置.导演.预填充" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>预填充</label>
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.读取世界书" :aria-checked="!!设置.导演.读取世界书" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>引擎读世界书</label>
@@ -1592,7 +1684,8 @@ import { 列出导演条目, 清空导演条目 } from './世界书落点';
 import { 使用面板机制 } from '../共用/面板机制';
 // 列表类设置的文本 → 名单: 三家统一按换行切(逗号/顿号不再当分隔符)
 import { 解析名单 } from '../共用/世界书排除';
-import { 伏笔状态列表, 冲突阶段列表, 弧线阶段列表, 偏离度列表, 节拍列表, 类型列表, 裂缝阶段列表, 两难状态列表, 倒计时状态列表, 错位状态列表, 因果债状态列表, 暴露阶段列表, 诱惑状态列表, 局势退路状态列表, type 伏笔状态, type 冲突阶段, type 死亡抉择, type 判据, type 伏笔, type 证据引用, type 章义务, type 裂缝阶段, type 两难状态, type 倒计时状态, type 错位状态, type 因果债状态, type 暴露阶段, type 诱惑状态, type 局势退路状态 } from './schema';
+import { 伏笔状态列表, 冲突阶段列表, 弧线阶段列表, 偏离度列表, 记忆来源列表, 节拍列表, 类型列表, 裂缝阶段列表, 两难状态列表, 倒计时状态列表, 错位状态列表, 因果债状态列表, 暴露阶段列表, 诱惑状态列表, 局势退路状态列表, type 伏笔状态, type 冲突阶段, type 死亡抉择, type 判据, type 伏笔, type 证据引用, type 章义务, type 裂缝阶段, type 两难状态, type 倒计时状态, type 错位状态, type 因果债状态, type 暴露阶段, type 诱惑状态, type 局势退路状态 } from './schema';
+import { 解析记忆接口配置 } from './导演记忆';
 import { 判定达成 } from './章契约';
 import { 导出账本备份文本, 解析账本备份文本 } from './数据备份';
 import { klona } from 'klona';
@@ -2235,6 +2328,10 @@ const 终局步 = computed(() => Math.max(1, Math.min(5, Number(账本.value.终
 const 接口诊断 = computed(() => 诊断接口配置(设置.value.接口));
 const 测试中 = ref(false);
 const 测试结果 = ref<测试连接结果 | null>(null);
+const 记忆接口诊断 = computed(() => 诊断接口配置(解析记忆接口配置(设置.value)));
+const 记忆拉取中 = ref(false);
+const 记忆测试中 = ref(false);
+const 记忆测试结果 = ref<测试连接结果 | null>(null);
 const 指标 = computed(() => 计算判据(账本.value));
 const 章起伏 = computed(() => 账本.value.指标?.本章累计?.起伏次数 ?? 0);
 /**
@@ -2549,6 +2646,32 @@ function 恢复自动接管() {
 }
 function 清空离线计数() {
   离线.value = 命令.清空离线计数();
+}
+async function 拉取记忆模型() {
+  记忆拉取中.value = true;
+  try {
+    立即保存设置(设置.value);
+    const 记忆配 = 解析记忆接口配置(设置.value);
+    const list = await fetchModelList({ 地址: 记忆配.地址, 密钥: 记忆配.密钥, 直连: 记忆配.直连 });
+    设置.value.记忆接口.模型列表 = list;
+    if (!设置.value.记忆接口.模型 && list.length > 0) 设置.value.记忆接口.模型 = list[0];
+  } catch (error) {
+    console.warn('[剧情导演·内置记忆] 获取模型列表失败:', error);
+    toastError(`拉取记忆模型失败：${error instanceof Error ? error.message : String(error)}（也可以直接手填模型名）`, '剧情导演');
+  } finally {
+    记忆拉取中.value = false;
+  }
+}
+async function 点击测试记忆连接() {
+  记忆测试中.value = true;
+  try {
+    立即保存设置(设置.value);
+    记忆测试结果.value = await 测试连接(解析记忆接口配置(设置.value));
+  } catch (error) {
+    记忆测试结果.value = { 可用: false, 类别: '未知', 提示: error instanceof Error ? error.message : String(error), 探测: [] };
+  } finally {
+    记忆测试中.value = false;
+  }
 }
 /** H 测试连接: 两步探测, 把配置缺失/接口真错/推理模型吃满预算分类报出 */
 async function 点击测试连接() {

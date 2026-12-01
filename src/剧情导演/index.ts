@@ -19,7 +19,7 @@ import './悬浮球界面';
  * 为什么要有: "发一条消息被调用多次"这类问题, 第一件事是确认**酒馆里跑的是哪一版**。
  * 控制台第一行的 `载入构建 xxx` 就是答案; 如果它和 dist 目录里的不一样, 说明导入的是旧文件。
  */
-export const 构建标记 = 'daoyan-2026-12-02-04c35a89-P8o(暗线新人保护+发作交易保鲜+引擎终态瘦身)';
+export const 构建标记 = 'daoyan-2026-12-02-0a8cc392-P8p(无ACU证据防卡死+导演内置DM记忆与独立快模型)';
 
 setActivePinia(pinia);
 captureConsole();

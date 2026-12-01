@@ -68,6 +68,38 @@ export const 偏离度列表 = ['关闭', '严格贴合', '允许偏离', '自�
 export type 偏离度 = (typeof 偏离度列表)[number];
 
 /**
+ * 导演记忆来源（2026-12-02 P8p）：
+ *   - 自动（默认）：检测到世界书有 ACU 纪要索引时复用 ACU（AM0001）；未检测到 ACU 时自动启用导演内置记忆（DM0001）。
+ *   - ACU：仅使用 ACU 外部记忆（旧行为）。
+ *   - 内置记忆：即使装了 ACU 也强制使用导演专用内置编剧记忆（DM0001，只给导演看、不进主 AI 世界书）。
+ *   - 关闭：不读取也不生成记忆，证据守卫自动降级为「楼层 + 公开摘要」，绝不卡死。
+ */
+export const 记忆来源列表 = ['自动', 'ACU', '内置记忆', '关闭'] as const;
+export type 记忆来源 = (typeof 记忆来源列表)[number];
+
+/** 导演内置记忆专用接口配置（默认关闭独立配置 = 继承主导演接口；开启后允许单独指定便宜快模型，留空字段自动回落主接口） */
+export const MemoryApiConfigSchema = z
+  .object({
+    独立配置: z.boolean().default(false),
+    地址: z.string().default(''),
+    密钥: z.string().default(''),
+    模型: z.string().default(''),
+    模型列表: z.array(z.string()).default([]),
+    流式: z.boolean().default(false),
+    直连: z.boolean().default(true),
+    温度: z.coerce
+      .number()
+      .default(0.2)
+      .transform(value => _.clamp(value, 0, 2)),
+    最大token: z.coerce
+      .number()
+      .default(4096)
+      .transform(value => Math.max(512, Math.min(65536, Math.round(value)))),
+  })
+  .prefault({});
+export type MemoryApiConfig = z.infer<typeof MemoryApiConfigSchema>;
+
+/**
  * 故事类型(2026-11-12, 取自《救猫咪》的十类型)。
  *
  * **名字一律用大白话, 不用书上那套术语译名** —— 2026-11-12 全部改名。
@@ -128,6 +160,8 @@ export const SettingsSchema = z
     接口: ApiConfigSchema,
     /** 多套接口配置预设(名字 → 完整配置) */
     接口预设: z.record(z.string(), ApiConfigSchema).default({}),
+    /** 导演内置记忆专用接口（P8p：未开独立配置时自动继承主导演接口；可单独配便宜快模型，只给导演看） */
+    记忆接口: MemoryApiConfigSchema,
     导演: z
       .object({
         自动接管: z.boolean().default(true),
@@ -225,6 +259,13 @@ export const SettingsSchema = z
         读取世界书: z.boolean().default(true),
         读取全局世界书: z.boolean().default(false),
         世界书排除: z.array(z.string()).default([]),
+        /** 记忆来源（P8p）：自动 / ACU / 内置记忆 / 关闭 */
+        记忆来源: z.enum(记忆来源列表).default('自动').catch('自动'),
+        /** 内置记忆每攒够几条滚出直读窗口的 AI 回复后后台异步压缩成 1 条 DM 编剧事实卡（默认 2） */
+        记忆压缩批大小: z.coerce
+          .number()
+          .default(2)
+          .transform(value => Math.max(1, Math.min(6, Math.round(value)))),
         /** 事实层注入: 把「编剧备忘」写入角色卡主世界书常驻条目 */
         注入世界书条目: z.boolean().default(true),
         /**
@@ -1320,6 +1361,11 @@ export interface 导演账本 {
   /** 历史档案(阶段 B): 终态条目的归档区, **不参与活跃容量淘汰** */
   历史档案: 历史档案;
   /**
+   * 导演内置编剧记忆（P8p，只给导演看、绝不注入主 AI 世界书，随楼层快照回滚）。
+   * 编号形如 DM0001；每条由独立记忆 AI 在旧楼层滚出最近直读窗口时后台异步压缩生成。
+   */
+  内置记忆?: 导演记忆条[];
+  /**
    * 待读队列(阶段 A): 导演本轮**新选中**的 AM, 下一轮由代码完整读取。
    *
    * 它是**调度**, 不是数量上限 —— 队列多长都保留, 绝不因"太长"被截断或丢弃。
@@ -1625,7 +1671,25 @@ export function 空统计(): 导演账本['统计'] {
  */
 export const 核验键列表 = ['总', '未执行', '世界事实总', '世界事实兑现', '矛盾轮'] as const;
 
-/** 待读队列的一条(阶段 A): "下一轮要完整读这条 AM", 带理由与目标 */
+/** 导演内置编剧记忆条目（P8p，编码 DM0001，专供导演长线检索与证据核验，绝不写进主 AI 世界书） */
+export interface 导演记忆条 {
+  /** 唯一编码（形如 DM0001） */
+  编码: string;
+  /** 覆盖的起始 AI 回复楼层号 */
+  起始楼层: number;
+  /** 覆盖的结束 AI 回复楼层号（删楼回滚时用于裁剪未来记忆） */
+  结束楼层: number;
+  /** 故事内时间跨度或场景锚点 */
+  时间跨度: string;
+  /** 索引概览（~50~70 字，进导演索引目录） */
+  概览: string;
+  /** 编剧专用事实卡（~120~220 字：关键行动、承诺/筹码、破绽/隐瞒、硬数字、谁不在场；按需调档） */
+  事实卡: string;
+  /** 涉及的主要角色 ID */
+  涉及角色?: string[];
+}
+
+/** 待读队列的一条(阶段 A): "下一轮要完整读这条 AM/DM", 带理由与目标 */
 export interface 待读项 {
   /** AM 引用 */
   记忆引用: string;
@@ -1664,6 +1728,8 @@ export interface 记忆审计 {
   纪要字数: number;
   /** 失败原因(接口明确超限等); 非空时账本与待读队列必须原样保留 */
   失败原因: string;
+  /** 本轮实际生效的记忆来源（P8p 诊断用） */
+  来源?: 'ACU' | '内置记忆' | '无';
   /** 第二轮方案 2.3: 主 AI 最近一次召回的 AM(记忆插件 qrf_plot); 面板诊断用 */
   主AI召回?: string[];
   /** 时间戳 */

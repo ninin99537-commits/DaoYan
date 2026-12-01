@@ -161,6 +161,31 @@ export const 账本字段表: 账本字段行[] = [
     进引擎: false, // 归档条目不该再影响下一幕的编排(它们已经是历史)
   },
   {
+    键: '内置记忆',
+    存: 账本 => (Array.isArray(账本.内置记忆) && 账本.内置记忆.length > 0 ? 克隆(账本.内置记忆) : undefined),
+    读回: 快照 => {
+      if (!Array.isArray(快照.内置记忆) || 快照.内置记忆.length === 0) return undefined;
+      const 列 = 快照.内置记忆
+        .filter((x: any) => x && typeof x === 'object')
+        .map((x: any) => ({
+          编码: String(x.编码 ?? '').trim().toUpperCase(),
+          起始楼层: Math.max(0, Number(x.起始楼层) || 0),
+          结束楼层: Math.max(0, Number(x.结束楼层) || 0),
+          时间跨度: String(x.时间跨度 ?? '').trim(),
+          概览: String(x.概览 ?? '').trim(),
+          事实卡: String(x.事实卡 ?? '').trim(),
+          ...(Array.isArray(x.涉及角色) && x.涉及角色.length > 0
+            ? { 涉及角色: x.涉及角色.map((r: any) => String(r ?? '').trim()).filter(Boolean) }
+            : {}),
+        }))
+        .filter((x: any) => x.编码 && (x.概览 || x.事实卡))
+        .slice(-250);
+      return 列.length > 0 ? 列 : undefined;
+    },
+    // P8p：不作为原始 JSON 塞进【剧情账本】——改由两级记忆通道（索引 + 按 DM 调档事实卡）进入【记忆证据】，零重复注入
+    进引擎: false,
+  },
+  {
     键: '待读队列',
     存: 账本 => 克隆(账本.待读队列 ?? []),
     读回: 快照 => 规范化待读队列(快照.待读队列),
@@ -771,6 +796,7 @@ function 规范化记忆审计(raw: any): 记忆审计 | null {
     索引条数: Number(raw.索引条数) || 0,
     纪要字数: Number(raw.纪要字数) || 0,
     失败原因: String(raw.失败原因 ?? ''),
+    ...(raw.来源 === 'ACU' || raw.来源 === '内置记忆' || raw.来源 === '无' ? { 来源: raw.来源 } : {}),
     时间: Number(raw.时间) || 0,
     ...(Array.isArray(raw.主AI召回) ? { 主AI召回: 数组(raw.主AI召回) } : {}),
   };

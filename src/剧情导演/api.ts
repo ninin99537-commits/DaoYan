@@ -8,6 +8,7 @@
 // 却不知道只是"这条路走不通"。降级标记只在本次页面有效, 重新加载后会再试一次直连。
 import { useHost } from './host';
 import { getSettings } from './settings';
+import type { ApiConfig } from './schema';
 import { toastWarning } from './toast';
 
 export function normalizeBaseUrl(url: string): string {
@@ -148,12 +149,14 @@ function policyBlockHint(message: string): string {
     : '';
 }
 
-export async function fetchModelList(): Promise<string[]> {
-  const { 地址, 密钥, 直连 } = getSettings().接口;
+export async function fetchModelList(configOverride?: Pick<ApiConfig, '地址' | '密钥' | '直连'>): Promise<string[]> {
+  const 源 = configOverride ?? getSettings().接口;
+  const { 地址, 密钥, 直连 } = 源;
   const base = normalizeBaseUrl(地址);
   if (!base) throw Error('请先填写接口地址');
   // 直连: 浏览器自己请求 /models(与聊天请求走同一条路, 免得"能拉列表不能发请求")
-  if (直连 && !直连降级) {
+  const 走直连 = 直连 && (configOverride ? true : !直连降级);
+  if (走直连) {
     let response: Response;
     try {
       response = await fetch(`${base}/models`, { headers: 直连请求头(密钥) });
@@ -182,27 +185,34 @@ export interface ChatOptions {
   signal?: AbortSignal;
   temperature?: number;
   max_tokens?: number;
+  /** 可选：覆盖默认主导演接口（P8p 导演内置记忆专用模型） */
+  config?: Partial<ApiConfig>;
+  /** 可选：日志标签（默认「剧情导演」） */
+  标签?: string;
 }
 
 /** 真实请求序号: 用来数"这一次到底发了几次请求"(与提示条的档位无关, 永远打) */
 let 请求序号 = 0;
 
 /** 记账: 每一次真实请求各打一行(重试也各打一行) —— "到底发了几次"的唯一凭据 */
-function 记一次请求(方式: string, 提示字数: number, 最大token: number, 流式: boolean) {
+function 记一次请求(方式: string, 提示字数: number, 最大token: number, 流式: boolean, 标签 = '剧情导演') {
   请求序号 += 1;
   console.info(
-    `[剧情导演] 请求 #${请求序号} 发出 · ${方式} · 提示 ${提示字数} 字 · max_tokens ${最大token} · 流式 ${流式 ? '是' : '否'}`,
+    `[${标签}] 请求 #${请求序号} 发出 · ${方式} · 提示 ${提示字数} 字 · max_tokens ${最大token} · 流式 ${流式 ? '是' : '否'}`,
   );
 }
 
 export async function chatCompletion(messages: ChatMessage[], options: ChatOptions = {}): Promise<string> {
-  const baseCfg = getSettings().接口;
-  const 地址 = baseCfg.地址;
-  const 密钥 = baseCfg.密钥;
-  const 模型 = baseCfg.模型;
-  const 温度 = options.temperature ?? baseCfg.温度;
-  const 最大token = options.max_tokens ?? baseCfg.最大token;
-  const 流式 = baseCfg.流式 ?? false;
+  const 主接口 = getSettings().接口;
+  const 覆盖 = options.config;
+  const 地址 = 覆盖?.地址 ?? 主接口.地址;
+  const 密钥 = 覆盖?.密钥 ?? 主接口.密钥;
+  const 模型 = 覆盖?.模型 ?? 主接口.模型;
+  const 温度 = options.temperature ?? 覆盖?.温度 ?? 主接口.温度;
+  const 最大token = options.max_tokens ?? 覆盖?.最大token ?? 主接口.最大token;
+  const 流式 = 覆盖?.流式 ?? 主接口.流式 ?? false;
+  const 允许直连 = 覆盖?.直连 ?? 主接口.直连 ?? true;
+  const 日志标签 = options.标签 ?? '剧情导演';
 
   // H 接口健康检查: 地址/密钥/模型**三空**都在这里拦住(R0 不止"密钥空"——空密钥会每轮静默 401)
   const 诊断 = 诊断接口配置({ 地址, 密钥, 模型 });
@@ -224,15 +234,18 @@ export async function chatCompletion(messages: ChatMessage[], options: ChatOptio
 
   // 直连(默认): 浏览器自己 POST {base}/chat/completions —— 预设/世界书/扩展都碰不到请求体。
   // 连不上(多半是 CORS)才降级: 401/400/超时是配置或上游的问题, 换条路也一样, 不该偷偷换。
-  if (baseCfg.直连 && !直连降级) {
-    记一次请求('直连', 提示字数, 最大token, 流式);
+  const 走直连 = 允许直连 && (覆盖 ? true : !直连降级);
+  if (走直连) {
+    记一次请求('直连', 提示字数, 最大token, 流式, 日志标签);
     try {
       return await 直连请求({ base, 密钥, 模型, 温度, 最大token, 流式, messages, signal: abortSignal });
     } catch (error) {
       if (abortSignal?.aborted || !是连不上(error)) throw error;
-      直连降级 = true;
-      console.warn('[剧情导演] 直连不通, 本轮改走酒馆转发:', error);
-      toastWarning('直连不通（接口多半不允许浏览器跨域），本轮改走酒馆转发。想固定用转发，到设置里关掉「直连」。', '剧情导演');
+      if (!覆盖) {
+        直连降级 = true;
+        toastWarning('直连不通（接口多半不允许浏览器跨域），本轮改走酒馆转发。想固定用转发，到设置里关掉「直连」。', '剧情导演');
+      }
+      console.warn(`[${日志标签}] 直连不通, 本轮改走酒馆转发:`, error);
     }
   }
 
@@ -245,7 +258,7 @@ export async function chatCompletion(messages: ChatMessage[], options: ChatOptio
     orderedPrompts.pop();
   }
   const generationId = `daoyan_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  记一次请求('酒馆转发', 提示字数, 最大token, 流式);
+  记一次请求('酒馆转发', 提示字数, 最大token, 流式, 日志标签);
   const stopHandler = () => {
     try {
       useHost().model.stop(generationId);
@@ -511,15 +524,19 @@ export const 短探测预算 = 512;
  *  ③ **正文空**: 接口通了但预算被思维链吃满(推理模型) —— 这不是接口错, 要提示调大 max_token。
  * 绝不擅自改小用户配置的 max_token(实测 60000 可用; 改小到 4096 会正文空)。
  */
-export async function 测试连接(): Promise<测试连接结果> {
-  const 配置 = getSettings().接口;
+export async function 测试连接(configOverride?: Partial<ApiConfig>): Promise<测试连接结果> {
+  const 主接口 = getSettings().接口;
+  const 配置 = configOverride ? { ...主接口, ...configOverride } : 主接口;
   const 诊断 = 诊断接口配置(配置);
   if (!诊断.可用) return { 可用: false, 类别: 诊断.类别, 提示: 诊断.提示, 探测: [`配置校验: 未通过 → ${诊断.类别}`] };
   const 探测: string[] = [`配置校验: 通过(地址 ${maskBaseUrl(配置.地址)}, 模型 ${配置.模型}, 最大token ${配置.最大token})`];
 
   const 试探 = async (预算: number): Promise<{ 正文: string; 错: string; 类别?: 失败类别; 提示?: string }> => {
     try {
-      const 正文 = await chatCompletion([{ role: 'user', content: '回复两个字: 就绪' }], { max_tokens: 预算 });
+      const 正文 = await chatCompletion([{ role: 'user', content: '回复两个字: 就绪' }], {
+        max_tokens: 预算,
+        ...(configOverride ? { config: 配置, 标签: '剧情导演·记忆测试' } : {}),
+      });
       return { 正文, 错: '' };
     } catch (error) {
       const 文本 = error instanceof Error ? error.message : String(error);

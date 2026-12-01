@@ -16,6 +16,7 @@ import { 错误文本 } from './世界书落点';
 // 这里 import 进来自己用; STORAGE_KEY 仍原样再导出(调用方从 快照 取它), DATA_VERSION 没有外部
 // 消费者就**不再转发** —— 转发没人用的名字, 只会让"这个符号谁拥有"多出一条假路径。
 import { STORAGE_KEY, DATA_VERSION, 写玩家纸条, 空玩家纸条 } from './运行状态';
+import { 清空待合并内置记忆 } from './导演记忆';
 // 楼层快照的索引/有效性/护栏已抽到共用层（2026-11-20 C1）。
 // ⚠ **只接了读路径**：写入路径有 consumeClearLayer / 手改锚点选择 / 本体裁剪那套，内核没有。
 import { 取最新有效 } from '../共用/楼层快照';
@@ -374,5 +375,7 @@ export function clearAllData(): number {
   if (!saveMeta(fresh)) console.error('[剧情导演] 清空账本后 meta 没写回去 —— 旧楼层登记还留着');
   // P8l: 清空账本时一并清掉当前聊天的玩家纸条与暂缓催戏计数，避免旧局暂缓残留在新局生效
   写玩家纸条(空玩家纸条());
+  // P8p: 清空账本时一并清掉后台待合并内置记忆缓冲，避免旧局异步结果串入新局
+  清空待合并内置记忆();
   return fresh.清空层;
 }
