@@ -15,7 +15,7 @@ import { 错误文本 } from './世界书落点';
 // STORAGE_KEY / DATA_VERSION 随离线熔断一起搬进了 运行状态.ts(两者都只服务 chat meta 与快照登记)。
 // 这里 import 进来自己用; STORAGE_KEY 仍原样再导出(调用方从 快照 取它), DATA_VERSION 没有外部
 // 消费者就**不再转发** —— 转发没人用的名字, 只会让"这个符号谁拥有"多出一条假路径。
-import { STORAGE_KEY, DATA_VERSION, 写玩家纸条, 读玩家纸条, 空玩家纸条, 读聊天内置记忆, 内置记忆等价 } from './运行状态';
+import { STORAGE_KEY, DATA_VERSION, 写玩家纸条, 读玩家纸条, 空玩家纸条, 读聊天内置记忆, 内置记忆等价, 读历史档案池 } from './运行状态';
 import { 清空待合并内置记忆, 合并内置记忆 } from './导演记忆';
 // 楼层快照的索引/有效性/护栏已抽到共用层（2026-11-20 C1）。
 // ⚠ **只接了读路径**：写入路径有 consumeClearLayer / 手改锚点选择 / 本体裁剪那套，内核没有。
@@ -116,7 +116,7 @@ export function loadData(): 导演账本 {
         // 2026-11-13 H-1: 登记失败要可见（这次只是清理脏楼层，失败不影响本次装载，但下次还会再清理一遍）
         if (!saveMeta(meta)) console.error('[剧情导演] 清理失效快照楼层后, meta 没写回去 —— 下次装载会再清理一遍');
       }
-      const snapshot = 读结果.载荷;
+      const snapshot = 解引用历史档案(读结果.载荷, 读历史档案池());
       const 清洗后 = sanitizeSnapshot(snapshot);
       // P8r：内置记忆本体改存聊天级变量单份（不再复印 30 遍进楼层快照）；同时向后兼容老楼层快照里嵌着的 内置记忆
       const 合并后内置 = 合并内置记忆(读聊天内置记忆(), 清洗后.内置记忆, 读结果.楼层, meta.清空层);
@@ -207,7 +207,109 @@ function 建快照存储(): 快照存储 {
   };
 }
 
-function buildSnapshotPayload(data: 导演账本, anchorFloor: number, processedFloor: number): Record<string, any> | null {
+type 历史档案池 = Record<string, unknown>;
+const 历史档案子键们 = ['伏笔', '冲突', '弧线', '章回', '角色命运', '归档记录'] as const;
+
+function 稳定串(值: unknown): string {
+  if (Array.isArray(值)) return `[${值.map(稳定串).join(',')}]`;
+  if (值 && typeof 值 === 'object') {
+    return `{${Object.keys(值).sort().map(键 => `${JSON.stringify(键)}:${稳定串((值 as Record<string, unknown>)[键])}`).join(',')}}`;
+  }
+  return JSON.stringify(值 ?? null);
+}
+
+function 档案指纹(文本: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9747b28c;
+  for (let i = 0; i < 文本.length; i++) {
+    const c = 文本.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0;
+    h2 = (h2 ^ (h2 >>> 15)) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+/** 将历史档案各数组按内容指纹收入单份池，快照里只保留轻量引用清单（对齐烟火 烟火_归档） */
+function 历史档案入池(
+  档案: Record<string, any> | null | undefined,
+  池: 历史档案池,
+): { 引用: Record<string, string[]>; 新增: 历史档案池; 有条目: boolean } {
+  const 引用: Record<string, string[]> = {};
+  const 新增: 历史档案池 = {};
+  let 有条目 = false;
+  if (!档案 || typeof 档案 !== 'object') return { 引用, 新增, 有条目 };
+  for (const 子键 of 历史档案子键们) {
+    const 列表 = Array.isArray(档案[子键]) ? 档案[子键] : [];
+    if (列表.length === 0) continue;
+    有条目 = true;
+    const 前缀 = `${子键[0]}_`;
+    const 键列: string[] = [];
+    for (const 条目 of 列表) {
+      const 串 = 稳定串(条目);
+      const 根 = `${前缀}${档案指纹(串)}`;
+      let 键 = 根;
+      for (let n = 2; ; n++) {
+        const 已有 = 键 in 新增 ? 新增[键] : 池[键];
+        if (已有 === undefined || 稳定串(已有) === 串) break;
+        键 = `${根}-${n}`;
+      }
+      if (池[键] === undefined && 新增[键] === undefined) 新增[键] =条目;
+      键列.push(键);
+    }
+    引用[子键] = 键列;
+  }
+  return { 引用, 新增, 有条目 };
+}
+
+/** 读回快照时把 历史档案引用 还原为 历史档案（老快照直接内嵌 历史档案 时原样透传） */
+function 解引用历史档案(snapshot: Record<string, any>, 池: 历史档案池): Record<string, any> {
+  const 引用 = snapshot?.历史档案引用;
+  if (!引用 || typeof 引用 !== 'object' || Array.isArray(引用)) return snapshot;
+  const 还原: Record<string, unknown[]> = {};
+  for (const 子键 of 历史档案子键们) {
+    const 键列 = Array.isArray(引用[子键]) ? 引用[子键] : [];
+    还原[子键] = 键列
+      .map((键: unknown) => (typeof 键 === 'string' ? 池[键] : undefined))
+      .filter(条目 => 条目 !== undefined);
+  }
+  return { ...snapshot, 历史档案: 还原 };
+}
+
+/** 增量孤儿清理水位（同一聊天首次写入全扫 0..anchor，后续仅扫上次水位到当前锚点的新增楼层） */
+let 孤儿清理水位: { 聊天: string; 锚点: number } | null = null;
+
+/** 清理被酒馆/MVU 继承到非索引楼层（尤其是奇数用户楼）上的导演旧快照副本 */
+function 清理孤儿快照楼层(anchorFloor: number, retained: number[], 强制全扫 = false): void {
+  const retainedSet = new Set(retained);
+  let 聊天: string | null = null;
+  try {
+    聊天 = useHost().chat.currentChatId?.() ?? null;
+  } catch {
+    聊天 = null;
+  }
+  const 同聊续扫 = !强制全扫 && 聊天 !== null && 孤儿清理水位 !== null && 孤儿清理水位.聊天 === 聊天 && anchorFloor >= 孤儿清理水位.锚点;
+  const 起始 = 同聊续扫 ? Math.max(0, 孤儿清理水位!.锚点) : 0;
+  for (let fid = 起始; fid <= anchorFloor; fid++) {
+    if (retainedSet.has(fid)) continue;
+    try {
+      const fv = useHost().vars.get({ type: 'message', message_id: fid });
+      if (fv && Object.prototype.hasOwnProperty.call(fv, STORAGE_KEY)) {
+        useHost().vars.del(STORAGE_KEY, { type: 'message', message_id: fid });
+      }
+    } catch {
+      // 楼层不存在或读取失败时忽略
+    }
+  }
+  if (聊天 !== null) 孤儿清理水位 = { 聊天, 锚点: anchorFloor };
+}
+
+function buildSnapshotPayload(
+  data: 导演账本,
+  anchorFloor: number,
+  processedFloor: number,
+  档案池: 历史档案池 = {},
+): { payload: Record<string, any>; 新增档案池: 历史档案池 } | null {
   let message = null;
   try {
     message = useHost().chat.messages(anchorFloor)[0] ?? null;
@@ -218,13 +320,20 @@ function buildSnapshotPayload(data: 导演账本, anchorFloor: number, processed
   // 2026-11-12(架构深化 ①): 数据部分由 `账本字段表` 派生 —— 这里不再逐个列字段。
   // 以前"存了没读/读了没存"只能靠一个正则扫源码的用例兜着, 现在是结构性的。
   // P8r：内置记忆全量本体改存聊天级单份变量，不复印 30 遍进楼层快照，避免聊天文件膨胀 30 倍。
+  // 历史档案同样改存聊天级单份内容池，楼层快照只留引用清单（删楼回退仍 100% 精确）。
   const 数据载荷 = 快照载荷(data);
   delete 数据载荷.内置记忆;
+  const 入池结果 = 历史档案入池(数据载荷.历史档案, 档案池);
+  delete 数据载荷.历史档案;
   return {
-    版本: DATA_VERSION,
-    楼层: anchorFloor,
-    处理到楼层: processedFloor,
-    ...数据载荷,
+    payload: {
+      版本: DATA_VERSION,
+      楼层: anchorFloor,
+      处理到楼层: processedFloor,
+      ...数据载荷,
+      ...(入池结果.有条目 ? { 历史档案引用: 入池结果.引用 } : {}),
+    },
+    新增档案池: 入池结果.新增,
   };
 }
 
@@ -251,11 +360,12 @@ function snapshotLimit(): number {
  */
 export function writeStateSnapshot(data: 导演账本, anchorFloor: number, processedFloor: number, consumeClearLayer: boolean, metaInput: ChatMeta | null = null): boolean {
   const meta = metaInput ?? loadMeta();
-  const payload = buildSnapshotPayload(data, anchorFloor, processedFloor);
-  if (!payload) {
+  const 构建 = buildSnapshotPayload(data, anchorFloor, processedFloor, 读历史档案池());
+  if (!构建) {
     console.warn(`[剧情导演] 楼层 #${anchorFloor} 不存在, 无法保存快照`);
     return false;
   }
+  const { payload, 新增档案池 } = 构建;
   try {
     writeFloorVariables(payload);
   } catch (error) {
@@ -278,21 +388,29 @@ export function writeStateSnapshot(data: 导演账本, anchorFloor: number, proc
   }
   if (consumeClearLayer) meta.清空层 = 0;
 
-  // P8r：合并 meta 与聊天级内置记忆为单次 chat 变量写入；且在两者都未变化时（如原锚点手改伏笔）跳过多余写盘
+  // P8r：合并 meta、聊天级内置记忆与历史档案池为单次 chat 变量写入；三者都未变化时跳过多余写盘
   const meta有变化 = meta.快照楼层.join(',') !== 原楼层串 || meta.清空层 !== 原清空层;
   const 待存记忆 = Array.isArray(data.内置记忆) && data.内置记忆.length > 0
     ? 合并内置记忆(data.内置记忆, [], anchorFloor, meta.清空层)
     : [];
   const 现有聊天记忆 = 读聊天内置记忆();
   const 记忆有变化 = !内置记忆等价(待存记忆, 现有聊天记忆);
+  const 档案池有新增 = Object.keys(新增档案池).length > 0;
 
-  if (meta有变化 || 记忆有变化) {
+  if (meta有变化 || 记忆有变化 || 档案池有新增) {
     // 2026-11-13 批次H-1: 索引登记失败 = 这次快照**白写**（下次 loadData 找不到它）→ 必须如实返回 false
-    if (!saveMeta(meta, 记忆有变化 ? { 同步内置记忆: 待存记忆 } : undefined)) {
+    if (
+      !saveMeta(meta, {
+        ...(记忆有变化 ? { 同步内置记忆: 待存记忆 } : {}),
+        ...(档案池有新增 ? { 合并历史档案池: 新增档案池 } : {}),
+      })
+    ) {
       console.error(`[剧情导演] 快照已写进楼层 #${anchorFloor}, 但索引或内置记忆没登记成功 —— 下次读回会跳过它`);
       return false;
     }
   }
+  // 索引与档案池落盘成功后，顺手清掉被酒馆/MVU 继承到非索引/用户楼层的旧副本
+  清理孤儿快照楼层(anchorFloor, meta.快照楼层);
   console.info(`[剧情导演] 快照写入楼层 #${anchorFloor} (章回=${payload.章回 ? payload.章回.章号 : '无'}, 伏笔=${payload.伏笔.length}, 冲突=${payload.冲突.length}, 弧线=${payload.弧线.length}, 记忆=${待存记忆.length}条单份, 保留${meta.快照楼层.length}/${limit}份)`);
   return true;
 }
@@ -404,8 +522,9 @@ export function clearAllData(): number {
   } catch {
     // 保持 0
   }
-  // 2026-11-13 H-1: 清空后 meta 写不回去 = 旧楼层登记还留着；同步清空聊天级单份内置记忆
-  if (!saveMeta(fresh, { 同步内置记忆: [] })) console.error('[剧情导演] 清空账本后 meta 没写回去 —— 旧楼层登记还留着');
+  // 2026-11-13 H-1: 清空后 meta 写不回去 = 旧楼层登记还留着；同步清空聊天级单份内置记忆与历史档案池
+  if (!saveMeta(fresh, { 同步内置记忆: [], 合并历史档案池: null })) console.error('[剧情导演] 清空账本后 meta 没写回去 —— 旧楼层登记还留着');
+  if (fresh.清空层 > 0) 清理孤儿快照楼层(fresh.清空层, [], true);
   // P8l: 清空账本时一并清掉当前聊天的玩家纸条与暂缓催戏计数，避免旧局暂缓残留在新局生效（本来为空时不重复写盘）
   const 原纸条 = 读玩家纸条();
   if (原纸条.内容 || 原纸条.剩余轮数 > 0 || 原纸条.暂缓轮数 > 0) {

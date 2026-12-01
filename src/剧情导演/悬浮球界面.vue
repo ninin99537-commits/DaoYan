@@ -1658,7 +1658,7 @@
                   <button class="dj-btn" :disabled="向量拉取中" @click="拉取向量模型">{{ 向量拉取中 ? '拉取中…' : '获取向量模型' }}</button>
                   <button class="dj-btn" :disabled="向量测试中" @click="点击测试向量连接">{{ 向量测试中 ? '测试中…' : '测试向量接口' }}</button>
                   <button class="dj-btn" @click="点击清空向量缓存">清空本地缓存（{{ 向量缓存数 }}条）</button>
-                  <label class="dj-field inline">超时(ms)<input v-model.number="设置.向量接口.超时毫秒" type="number" min="1000" max="30000" step="500" /></label>
+                  <label class="dj-field inline">超时(ms)<input v-model.number="设置.向量接口.超时毫秒" type="number" min="2000" max="60000" step="1000" /></label>
                 </div>
                 <p v-if="向量测试结果" :class="向量测试结果.可用 ? 'dj-ok-line' : 'dj-err-line'">
                   <span>{{ 向量测试结果.提示 }}</span>
@@ -1724,7 +1724,7 @@ import {
 import { 档位标准, 类型标准, 取命运规则, 跳过本幕 as 跳过本幕规则 } from './引擎规则';
 import { 伏笔时间轴 } from './取料';
 import { 取到期伏笔 } from './证据链';
-import { fetchModelList, 诊断接口配置, 测试连接, 测试向量连接, 直连是否已降级, 重置直连降级, type 测试连接结果 } from './api';
+import { fetchModelList, 诊断接口配置, 测试连接, 测试向量连接, 向量模型列表基址, 直连是否已降级, 重置直连降级, type 测试连接结果 } from './api';
 import { 计算判据, 终值日志行 } from './指标';
 import { 章回受管, 章回键, 伏笔受管, 伏笔键, 裂缝受管, 裂缝键, 暗钟受管, 暗钟键, 错位受管, 错位键, 因果债受管, 因果债键, 诱惑受管, 诱惑键, 两难受管, 两难键, 试探受管, 试探键, 切换揭开, 折叠中, 折叠文案, 揭开提示 } from './防剧透';
 import { 落定剧终, 解除剧终, 请求收官 } from './快照';
@@ -2774,7 +2774,7 @@ async function 拉取向量模型() {
   向量拉取中.value = true;
   try {
     立即保存设置(设置.value);
-    const list = await fetchModelList({ 地址: 设置.value.向量接口.地址, 密钥: 设置.value.向量接口.密钥, 直连: true });
+    const list = await fetchModelList({ 地址: 向量模型列表基址(设置.value.向量接口.地址), 密钥: 设置.value.向量接口.密钥, 直连: true });
     设置.value.向量接口.模型列表 = list;
     if (!设置.value.向量接口.模型 && list.length > 0) {
       const 优先 = list.find(m => /embed|bge|e5|gte|m3e/i.test(m)) ?? list[0];

@@ -21,7 +21,7 @@ import './悬浮球界面';
  * 为什么要有: "发一条消息被调用多次"这类问题, 第一件事是确认**酒馆里跑的是哪一版**。
  * 控制台第一行的 `载入构建 xxx` 就是答案; 如果它和 dist 目录里的不一样, 说明导入的是旧文件。
  */
-export const 构建标记 = 'daoyan-2026-12-02-e32ad978-P8r(动态BM25+可选向量IndexedDB+单份记忆存储+重roll防串写)';
+export const 构建标记 = 'daoyan-2026-12-02-f29637a9-P8r(向量超时15s与基址兼容+动态BM25+单份记忆与历史档案池+性能减负)';
 
 setActivePinia(pinia);
 captureConsole();
@@ -47,7 +47,11 @@ function 暂停注入(): boolean {
   }
 }
 
+/** 楼层发生过删除/切换且尚未完成重载时置脏，供生成前按需 reload（常规发送复用内存状态，省去无谓重读与克隆） */
+let 楼层待重载 = false;
+
 function handleChatChanged() {
+  楼层待重载 = false;
   useStateStore().reload();
   useDebugStore().clear();
   const settings = getSettings();
@@ -139,6 +143,7 @@ async function handleMessageReceived(message_id: number) {
 }
 
 function refreshAfterFloorChange() {
+  楼层待重载 = false;
   useStateStore().reload();
   const settings = getSettings();
   if (!settings.启用导演) return;
@@ -159,12 +164,14 @@ $(() => {
   }
   useHost().events.onMessageReceived((message_id: number) => {
     clearPendingTick();
+    // 错峰防抖(2600ms，与彼方 1000ms / 烟火 1800ms 错开)，避免三家同时扫世界书造成主线程卡顿
     tickTimer = setTimeout(() => {
       tickTimer = null;
       handleMessageReceived(message_id).catch(error => console.error('[剧情导演] 消息处理失败:', error));
-    }, 800);
+    }, 2600);
   });
   useHost().events.onMessageDeleted(() => {
+    楼层待重载 = true;
     中止内置记忆压缩('楼层已删除');
     try {
       const 末层 = useHost().chat.lastMessageId();
@@ -216,10 +223,23 @@ $(() => {
         );
         return;
       }
-      // 生成前先按楼层重载一次账本(只读本地变量, 很便宜):
-      // 重新生成会先删掉最后一楼, 但删楼后的刷新要等 2 秒 —— 这期间开始的生成会拿到被删那一楼算出的指令。
-      useStateStore().reload();
-      sync本幕指令(useStateStore().data, settings, 暂停注入());
+      // 生成前仅在删楼/切分支待重载、楼层回退到锚点之前、或尚未加载出有效账本时才 reload；
+      // 常规连续发送直接复用内存里已同步的账本，避免每次点发送都重读变量 + 深拷贝整份账本。
+      const store = useStateStore();
+      let 需重载 = 楼层待重载 || (Number(store.data?.锚点楼层 ?? -1) < 0);
+      if (!需重载) {
+        try {
+          const 末层 = useHost().chat.lastMessageId();
+          if (末层 >= 0 && 末层 < Number(store.data?.锚点楼层 ?? -1)) 需重载 = true;
+        } catch {
+          // 忽略
+        }
+      }
+      if (需重载) {
+        楼层待重载 = false;
+        store.reload();
+      }
+      sync本幕指令(store.data, settings, 暂停注入());
     } catch (error) {
       // 这里是宿主 await 的回调: 抛出去会变成 "Error in event listener"(被吞), 但生成会继续。
       // 仍然兜住, 保证"绝不因为导演出错而挡住玩家"。

@@ -16,8 +16,8 @@ import { 归一引用 } from './记忆检索';
 export const 动态目录上限 = 250;
 /** 总量超过 250 条时，保底保留的最新条数（保证近因与时间线不断层） */
 export const 近期保底条数 = 150;
-/** 单次后台向量补算的批大小 */
-const 向量批大小 = 16;
+/** 单次后台向量补算的批大小（兼顾 4096 维大模型如 Qwen3-Embedding-8B 的响应体积与耗时） */
+const 向量批大小 = 8;
 /** 单轮后台补算最多处理的条目数（防止中途开启时一次打爆中转站速率限制） */
 const 单轮补算上限 = 64;
 /** 向量接口连续失败多少次进入冷却熔断 */
@@ -633,9 +633,9 @@ export async function 后台补算记忆向量(
     }
     if (缺失.length === 0) return 0;
 
-    // 优先补算最新一批，单轮最多补 单轮补算上限 条，防止打爆中转站限流
+    // 优先补算最新一批，单轮最多补 单轮补算上限 条，防止打爆中转站限流；后台批算放宽超时至 >= 25s
     const 本轮待补 = 缺失.slice(-单轮补算上限);
-    const 请求 = 选项.请求器 ?? ((texts, cfg) => fetchEmbeddings(texts, cfg));
+    const 请求 = 选项.请求器 ?? ((texts, cfg) => fetchEmbeddings(texts, cfg, { 超时覆盖毫秒: Math.max(Number(cfg.超时毫秒) || 15000, 25000) }));
 
     for (let i = 0; i < 本轮待补.length; i += 向量批大小) {
       if (读向量运行状态().冷却中) break;

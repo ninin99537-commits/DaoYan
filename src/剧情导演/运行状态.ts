@@ -13,6 +13,8 @@ import { 规范化书纲覆盖, 空书纲覆盖, type 书纲覆盖 } from './书
 export const STORAGE_KEY = '剧情导演';
 /** 导演内置记忆单份聊天级存储键（P8r：全量保留但不再在 30 份楼层快照里重复复印 30 遍） */
 export const 内置记忆存储键 = '剧情导演_内置记忆';
+/** 导演历史档案内容寻址单份池（对齐烟火 烟火_归档：30 份楼层快照只存引用键，删楼回退 100% 精确且不再复印 30 遍） */
+export const 历史档案池键 = '剧情导演_历史档案池';
 export const DATA_VERSION = 1;
 
 /** 引擎离线状态(熔断): 存**聊天变量 meta** —— 失败时账本快照根本不落盘, 存快照会丢; 也不存全局(跨聊天串味) */
@@ -89,7 +91,11 @@ function 解析离线(raw: any): 离线状态 {
  */
 export function saveMeta(
   meta: ChatMeta,
-  选项?: { 同步内置记忆?: 导演记忆条[] | null },
+  选项?: {
+    同步内置记忆?: 导演记忆条[] | null;
+    /** 增量合并进聊天级历史档案池（传 null 表示清空整池） */
+    合并历史档案池?: Record<string, unknown> | null;
+  },
 ): boolean {
   try {
     useHost().vars.update(variables => {
@@ -99,6 +105,15 @@ export function saveMeta(
         if (列.length > 0) variables[内置记忆存储键] = klona(列);
         else delete variables[内置记忆存储键];
       }
+      if (选项 && '合并历史档案池' in 选项) {
+        if (选项.合并历史档案池 === null) {
+          delete variables[历史档案池键];
+        } else if (选项.合并历史档案池 && Object.keys(选项.合并历史档案池).length > 0) {
+          const 旧 = variables?.[历史档案池键]?.条目;
+          const 条目 = { ...(旧 && typeof 旧 === 'object' && !Array.isArray(旧) ? 旧 : {}), ...klona(选项.合并历史档案池) };
+          variables[历史档案池键] = { 版本: 1, 条目 };
+        }
+      }
       return variables;
     }, { type: 'chat' });
     return true;
@@ -106,6 +121,16 @@ export function saveMeta(
     console.error('[剧情导演] 保存元数据失败:', error);
     toastError(`剧情导演: 保存元数据失败 ${error instanceof Error ? error.message : String(error)}`, '剧情导演');
     return false;
+  }
+}
+
+/** 读取当前聊天的单份历史档案内容池（读不到或异常 → 空对象） */
+export function 读历史档案池(): Record<string, unknown> {
+  try {
+    const 池 = useHost().vars.get({ type: 'chat' })?.[历史档案池键]?.条目;
+    return 池 && typeof 池 === 'object' && !Array.isArray(池) ? 池 : {};
+  } catch {
+    return {};
   }
 }
 

@@ -9,6 +9,7 @@ import { 读离线状态, 读玩家纸条 } from './运行状态';
 import { 判定台上, type 台上结论 } from './台上';
 import { toastWarning } from './toast';
 import { is导演条目, 有账本事实, 错误文本, 解析事实层落点, 清理别处的副本, 列出疑似旧条目 } from './世界书落点';
+import { 串行写世界书 } from '../共用/世界书锁';
 
 // 世界书落点策略(探测 primary → 副书 → 聊天书 → 新建; 以及"确保只有一份"的清理)已独立成
 // 世界书落点.ts —— 它是 E1 真机缺陷的修复所在, 一整套分支值得单独测。
@@ -64,55 +65,67 @@ export async function sync编剧备忘(data: 导演账本, enabled: boolean, set
     }
     const 有效平静 = !!settings?.导演?.平静模式 || 读玩家纸条().暂缓轮数 > 0;
     const content = buildInjectionPrompt(data, { 平静: 有效平静 });
-    const existing = (await useHost().worldbook.entries(名)).find(is导演条目);
-    if (existing) {
-      await useHost().worldbook.update(名, wb =>
-        wb.map(entry =>
-          is导演条目(entry)
-            ? {
-                ...entry,
-                name: sanitizeEntryName(entry.name || WORLDBOOK_ENTRY_NAME),
-                content,
-                recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
-              }
-            : entry,
-        ),
-      );
-    } else {
-      /**
-       * 2026-11-13 A 案: 新建之前先看一眼**同一本目标书**里有没有"疑似旧版命名"的条目。
-       * 只警告一次，**绝不在这里删** —— 宽松判定会误删用户自建条目，那正是本条要修的缺陷。
-       * 提醒的意义: 旧条目会和新条目**同时注入**，主 AI 会读到两份。
-       */
-      try {
-        const 疑似 = (await 列出疑似旧条目()).filter(项 => 项.书 === 名);
-        if (疑似.length > 0 && !warned疑似旧条目) {
-          warned疑似旧条目 = true;
-          console.warn(
-            `[剧情导演] 「${名}」里还有 ${疑似.length} 条疑似旧版命名的条目(如 ${疑似[0].条目}) —— 插件不再自动删, 会与新条目同时注入, 建议手动清理`,
-          );
+    await 串行写世界书(名, async () => {
+      const existing = (await useHost().worldbook.entries(名)).find(is导演条目);
+      if (existing) {
+        const 目标名 = sanitizeEntryName(existing.name || WORLDBOOK_ENTRY_NAME);
+        const 防递归齐 =
+          existing.recursion?.prevent_incoming === true &&
+          existing.recursion?.prevent_outgoing === true &&
+          (existing.recursion?.delay_until ?? null) === null;
+        const 标记齐 = !('extra' in existing) || existing.extra?.daoyan === true;
+        // 内容、条目名、防递归与标记完全未变时跳过整书写入，避免触发酒馆刷新整本世界书缓存
+        if (existing.name === 目标名 && existing.content === content && 防递归齐 && 标记齐) {
+          return;
         }
-      } catch {
-        // 忽略: 探测失败不该挡住写入
-      }
-      await useHost().worldbook.create(名, [
-        {
-          name: WORLDBOOK_ENTRY_NAME,
-          content,
-          enabled: true,
-          probability: 100,
-          strategy: {
-            type: 'constant',
-            keys: [],
-            keys_secondary: { logic: 'not_any', keys: [] },
-            scan_depth: 'same_as_global',
+        await useHost().worldbook.update(名, wb =>
+          wb.map(entry =>
+            is导演条目(entry)
+              ? {
+                  ...entry,
+                  name: sanitizeEntryName(entry.name || WORLDBOOK_ENTRY_NAME),
+                  content,
+                  recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
+                }
+              : entry,
+          ),
+        );
+      } else {
+        /**
+         * 2026-11-13 A 案: 新建之前先看一眼**同一本目标书**里有没有"疑似旧版命名"的条目。
+         * 只警告一次，**绝不在这里删** —— 宽松判定会误删用户自建条目，那正是本条要修的缺陷。
+         * 提醒的意义: 旧条目会和新条目**同时注入**，主 AI 会读到两份。
+         */
+        try {
+          const 疑似 = (await 列出疑似旧条目()).filter(项 => 项.书 === 名);
+          if (疑似.length > 0 && !warned疑似旧条目) {
+            warned疑似旧条目 = true;
+            console.warn(
+              `[剧情导演] 「${名}」里还有 ${疑似.length} 条疑似旧版命名的条目(如 ${疑似[0].条目}) —— 插件不再自动删, 会与新条目同时注入, 建议手动清理`,
+            );
+          }
+        } catch {
+          // 忽略: 探测失败不该挡住写入
+        }
+        await useHost().worldbook.create(名, [
+          {
+            name: WORLDBOOK_ENTRY_NAME,
+            content,
+            enabled: true,
+            probability: 100,
+            strategy: {
+              type: 'constant',
+              keys: [],
+              keys_secondary: { logic: 'not_any', keys: [] },
+              scan_depth: 'same_as_global',
+            },
+            position: { type: 'after_character_definition', role: 'system', depth: 0, order: 100 },
+            recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
+            extra: { daoyan: true },
           },
-          position: { type: 'after_character_definition', role: 'system', depth: 0, order: 100 },
-          recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
-          extra: { daoyan: true },
-        },
-      ]);
-    }
+        ]);
+      }
+    });
     // E1 补充①: 落点可能变过(悬空 → 聊天书 → 主世界书恢复可读), 写完后把别处的旧副本撤掉,
     // 保证主 AI 只读到**一份**(否则其中一份永远是陈旧的)。
     await 清理别处的副本(名);

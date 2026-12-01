@@ -109,8 +109,8 @@ export const EmbeddingApiConfigSchema = z
     模型列表: z.array(z.string()).default([]),
     超时毫秒: z.coerce
       .number()
-      .default(5000)
-      .transform(value => Math.max(1000, Math.min(30000, Math.round(value)))),
+      .default(15000)
+      .transform(value => Math.max(2000, Math.min(60000, Math.round(value)))),
   })
   .prefault({});
 export type EmbeddingApiConfig = z.infer<typeof EmbeddingApiConfigSchema>;
