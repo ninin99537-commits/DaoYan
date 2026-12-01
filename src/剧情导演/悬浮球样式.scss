@@ -961,6 +961,23 @@ svg.dj-mark {
   background: var(--dj-hover);
   border-color: var(--dj-ink-dim);
 }
+.dj-mini.dj-mini-flat {
+  margin-left: 0;
+}
+.dj-mini.is-on {
+  background: var(--dj-accent);
+  border-color: var(--dj-accent);
+  color: var(--dj-on-accent);
+  font-weight: 600;
+}
+.dj-mini.is-on:hover {
+  background: var(--dj-accent-strong);
+  border-color: var(--dj-accent-strong);
+  color: var(--dj-on-accent);
+}
+.dj-note-calm-row {
+  margin-top: var(--dj-s2);
+}
 
 /* ---------------------------------------------------------------- 表单与反馈块 */
 .dj-field {

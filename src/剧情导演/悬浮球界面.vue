@@ -123,7 +123,9 @@
           <!-- 平静模式(2026-11-08): 台上没有"现在演到哪一幕", 因为这一段没有幕。
                用 状态条.级别 === 'calm' 而不是直接读开关: 剧终/停用/离线 压过它, 三处口径必须同一处判断。 -->
           <div v-if="状态条.级别 === 'calm'" class="dj-card dj-desk">
-            <div class="dj-card-h">平静中<span class="k">· 只记账，不下令</span></div>
+            <div class="dj-card-h">
+              平静中<span class="k">· {{ 玩家纸条.暂缓轮数 > 0 && !设置.导演.平静模式 ? `临时暂缓催戏（剩 ${玩家纸条.暂缓轮数} 轮，到期自动恢复）` : '只记账，不下令' }}</span>
+            </div>
             <p class="dj-desk-h">
               <b>已平静 {{ 账本.平静场数 ?? 0 }} 场</b><template v-if="账本.章回"> · 仍停在第 {{ 账本.章回.章号 }} 章《{{ 账本.章回.主题 }}》</template>
             </p>
@@ -337,8 +339,8 @@
               <button
                 v-for="n in [1, 2, 3]"
                 :key="n"
-                class="dj-mini"
-                :class="{ 'dj-btn-primary': 纸条轮数选项 === n }"
+                class="dj-mini dj-mini-flat"
+                :class="{ 'is-on': 纸条轮数选项 === n }"
                 @click="纸条轮数选项 = n"
               >{{ n === 1 ? '下1轮' : `${n}轮` }}</button>
               <button class="dj-btn" @click="提交玩家纸条">递纸条</button>
@@ -346,13 +348,13 @@
             <p v-if="玩家纸条.内容 && 玩家纸条.剩余轮数 > 0" class="dj-muted">
               <span class="dj-tag">生效中 · 剩 {{ 玩家纸条.剩余轮数 }} 轮</span>
               {{ 玩家纸条.内容 }}
-              <button class="dj-mini" @click="撤回玩家纸条">撤回</button>
+              <button class="dj-mini dj-mini-flat" @click="撤回玩家纸条">撤回</button>
             </p>
-            <div class="dj-inline">
+            <div class="dj-inline dj-note-calm-row">
               <span class="dj-muted">临时暂缓催戏（到期自动恢复）：</span>
-              <button class="dj-mini" :class="{ 'dj-btn-primary': 玩家纸条.暂缓轮数 === 2 }" @click="设暂缓催戏(2)">暂缓 2 轮</button>
-              <button class="dj-mini" :class="{ 'dj-btn-primary': 玩家纸条.暂缓轮数 === 3 }" @click="设暂缓催戏(3)">暂缓 3 轮</button>
-              <button v-if="玩家纸条.暂缓轮数 > 0" class="dj-mini" @click="设暂缓催戏(0)">立即恢复</button>
+              <button class="dj-mini dj-mini-flat" :class="{ 'is-on': 玩家纸条.暂缓轮数 === 2 }" @click="设暂缓催戏(2)">暂缓 2 轮</button>
+              <button class="dj-mini dj-mini-flat" :class="{ 'is-on': 玩家纸条.暂缓轮数 === 3 }" @click="设暂缓催戏(3)">暂缓 3 轮</button>
+              <button v-if="玩家纸条.暂缓轮数 > 0" class="dj-mini dj-mini-flat" @click="设暂缓催戏(0)">立即恢复</button>
               <span v-if="玩家纸条.暂缓轮数 > 0" class="dj-tag">暂缓中 · 剩 {{ 玩家纸条.暂缓轮数 }} 轮</span>
             </div>
           </div>
@@ -2097,7 +2099,14 @@ watch(panelOpen, 开 => {
  * 这几种情况下, 面板照样摊开一整段本幕指令, 而正文一个字节都拿不到: 你在面板上看到的
  * "这一场要演什么"是一条**不会发生的命令**。现在权威只有一处(注入层同款), 面板只读它。
  */
-const 台上 = computed(() => 台上文本(账本.value, 设置.value, 死亡待决.value));
+const 玩家纸条 = ref<玩家纸条类型>(读玩家纸条());
+const 纸条输入 = ref('');
+const 纸条轮数选项 = ref(1);
+const 台上 = computed(() => {
+  // 显式读取 玩家纸条.暂缓轮数，使「暂缓 2 轮 / 立即恢复」点击后 指令预览 与 球红点 立即响应刷新
+  void 玩家纸条.value.暂缓轮数;
+  return 台上文本(账本.value, 设置.value, 死亡待决.value);
+});
 /**
  * 「旧编排作废」= 平静场数 > 0（`平静前指令作废`，与注入层同一个函数）。
  *
@@ -2144,10 +2153,16 @@ const 离线 = ref(读离线状态());
  * 两个刷新点就够: 一次推进结束(成功/失败都会写 chat meta), 以及面板打开。
  */
 watch(更新中, (active, 旧) => {
-  if (旧 && !active) 离线.value = 读离线状态();
+  if (旧 && !active) {
+    离线.value = 读离线状态();
+    玩家纸条.value = 读玩家纸条();
+  }
 });
 watch(panelOpen, 开 => {
-  if (开) 离线.value = 读离线状态();
+  if (开) {
+    离线.value = 读离线状态();
+    玩家纸条.value = 读玩家纸条();
+  }
 });
 const 待确认剧终 = ref(false);
 const 剧终 = computed(() => !!账本.value.已剧终);
@@ -2206,9 +2221,6 @@ function 执行率计数(明细: { 核验总: number; 核验未执行: number })
 function 张力文本(v: number): string {
   return v < 0 ? '—' : String(v);
 }
-const 玩家纸条 = ref<玩家纸条类型>(读玩家纸条());
-const 纸条输入 = ref('');
-const 纸条轮数选项 = ref(1);
 /**
  * 运行状态: 状态条与悬浮球**同一条阶梯**(纯函数见 球状态.ts 的 计算运行状态)。
  * 以前状态条的五个分支写在这里(只能靠字符串断言验)、球的五态在模块里(有用例),

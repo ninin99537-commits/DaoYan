@@ -329,7 +329,9 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
         .map(message => `【${message.role === 'system' ? '系统指令' : message.role === 'user' ? '用户' : '助手'}】\n${message.content}`)
         .join('\n\n────────\n\n'),
     });
-    const 本轮温度 = 选择本轮温度(data, 书纲覆盖, settings, 玩家纸条.暂缓轮数 > 0);
+    const 预期锚点 = recent[recent.length - 1].message_id;
+    const 预期新楼层 = 预期锚点 > (Number(data.处理到楼层) || 0);
+    const 本轮温度 = 选择本轮温度(data, 书纲覆盖, settings, 玩家纸条.暂缓轮数 > (预期新楼层 ? 1 : 0));
     console.info(`[剧情导演] 开始推进 (使用最近 ${recent.length} 条回复: #${recent.map(message => message.message_id).join(', #')} · 温度 ${本轮温度.温度} [${本轮温度.原因}])`);
     // 可观测性: "什么时候在更新" 主要由**球**(呼吸环)回答; 这条 info 受四档闸门管, 默认不出声, 设成「全部」才每轮两条
     toastInfo(`外部编剧正在编排本幕…（最近 ${recent.length} 条回复）`, '剧情导演');
@@ -376,7 +378,10 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
     const anchorFloor = recent[recent.length - 1].message_id;
     const 本次抉择 = data.死亡抉择; // 用户在上一轮当场做出的抉择(交给本轮引擎消费)
     // 平静模式(2026-11-08) + 临时暂缓催戏(P8l): 只记账不下令。放在最前 —— 应用引擎输出 也要知道它(别记"指令未执行"的错账)
-    const 平静 = !!settings.导演.平静模式 || 玩家纸条.暂缓轮数 > 0;
+    // 当 暂缓轮数 === 1 且为新楼层时，本轮刚演完最后一轮暂缓，本轮起直接恢复正常编排（避免多暂停 1 轮及备忘/指令脱节）。
+    const 本轮新楼层 = anchorFloor > (Number(data.处理到楼层) || 0);
+    const 暂缓后仍平静 = 玩家纸条.暂缓轮数 > (本轮新楼层 ? 1 : 0);
+    const 平静 = !!settings.导演.平静模式 || 暂缓后仍平静;
     /**
      * 章末复盘文本（P7c，复查 #552 第 ① 条）。
      *
@@ -384,9 +389,9 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
      * 在契约维护那段算出，在日志那段消费（中间隔了 300 行，所以提到外层声明）。
      */
     let 章末复盘 = '';
-    // 上一道指令在平静期**没下发过**(2026-11-11): 平静刚结束的这一轮, 手上那道是平静前的老编排。
+    // 上一道指令在平静期**没下发过**(2026-11-11): 平静刚结束的这一轮（含暂缓催戏刚到期）, 手上那道是平静前的老编排。
     // 核验、必演计数、指标三处必须用同一个口径 —— 不然会"文本说这轮不核验、指标却记了一笔未执行"。
-    const 上一道未下发 = (Number(data.平静场数) || 0) > 0;
+    const 上一道未下发 = (Number(data.平静场数) || 0) > 0 || 玩家纸条.暂缓轮数 > 0;
     // 纠偏: 结构化红线(保护角色)作为代码闸门传进去, 自由文本红线仍只是提示词约束
     const 应用 = 应用引擎输出(data, parsed, anchorFloor, {
       保护角色: settings.导演.保护角色 ?? [],

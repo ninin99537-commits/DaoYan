@@ -66,6 +66,9 @@ const TOP_KEY_ALIASES: Record<string, string> = {
   威望: '势位与威望',
   名望: '势位与威望',
   势位威望: '势位与威望',
+  利益交换: '诱惑交易',
+  灰色同盟: '诱惑交易',
+  交易: '诱惑交易',
   next_act: '下一幕',
   next: '下一幕',
   next_beat: '下一幕',
@@ -118,7 +121,20 @@ const ACT_ALIASES: Record<string, string> = {
 function normalizeKeyAliases(parsed: any): any {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed;
   const out: Record<string, any> = {};
-  for (const [key, value] of Object.entries(parsed)) out[TOP_KEY_ALIASES[key] ?? key] = value;
+  for (const [key, value] of Object.entries(parsed)) {
+    const target = TOP_KEY_ALIASES[key] ?? key;
+    const normalizedVal =
+      (key === '利益交换' || key === '灰色同盟') && Array.isArray(value)
+        ? value.map(item =>
+            item && typeof item === 'object' && !('性质' in item) ? { ...item, 性质: '利益交换' } : item,
+          )
+        : value;
+    if (Array.isArray(out[target]) && Array.isArray(normalizedVal)) {
+      out[target] = [...out[target], ...normalizedVal];
+    } else {
+      out[target] = normalizedVal;
+    }
+  }
   if (out.章回 && typeof out.章回 === 'object' && !Array.isArray(out.章回)) out.章回 = remapKeys(out.章回, { chapter: '章号', theme: '主题', climax: '计划高潮', progress: '进度' });
   for (const section of ['伏笔', '冲突', '弧线']) {
     const list = out[section];

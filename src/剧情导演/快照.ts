@@ -15,7 +15,7 @@ import { 错误文本 } from './世界书落点';
 // STORAGE_KEY / DATA_VERSION 随离线熔断一起搬进了 运行状态.ts(两者都只服务 chat meta 与快照登记)。
 // 这里 import 进来自己用; STORAGE_KEY 仍原样再导出(调用方从 快照 取它), DATA_VERSION 没有外部
 // 消费者就**不再转发** —— 转发没人用的名字, 只会让"这个符号谁拥有"多出一条假路径。
-import { STORAGE_KEY, DATA_VERSION } from './运行状态';
+import { STORAGE_KEY, DATA_VERSION, 写玩家纸条, 空玩家纸条 } from './运行状态';
 // 楼层快照的索引/有效性/护栏已抽到共用层（2026-11-20 C1）。
 // ⚠ **只接了读路径**：写入路径有 consumeClearLayer / 手改锚点选择 / 本体裁剪那套，内核没有。
 import { 取最新有效 } from '../共用/楼层快照';
@@ -372,5 +372,7 @@ export function clearAllData(): number {
   }
   // 2026-11-13 H-1: 清空后 meta 写不回去 = 旧登记残留，下次装载会去找已经不存在的楼层
   if (!saveMeta(fresh)) console.error('[剧情导演] 清空账本后 meta 没写回去 —— 旧楼层登记还留着');
+  // P8l: 清空账本时一并清掉当前聊天的玩家纸条与暂缓催戏计数，避免旧局暂缓残留在新局生效
+  写玩家纸条(空玩家纸条());
   return fresh.清空层;
 }
