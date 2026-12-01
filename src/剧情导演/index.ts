@@ -5,6 +5,7 @@ import { 清空导演条目 } from './世界书落点';
 import { captureConsole, useDeathStore, useDebugStore, useStateStore, 读离线状态 } from './state';
 import { 熔断可放行, 熔断冷却毫秒 } from './运行状态';
 import { updateDirector } from './update';
+import { 中止内置记忆压缩, 重置记忆失败状态 } from './导演记忆';
 import { remove本幕指令, renew本幕指令, sync编剧备忘, sync本幕指令 } from './注入';
 import { toastWarning, 设提示档位 } from './toast';
 /** 2026-11-13 A 案: "疑似旧条目"只提示一次 —— 每次启动都弹等于噪音 */
@@ -19,7 +20,7 @@ import './悬浮球界面';
  * 为什么要有: "发一条消息被调用多次"这类问题, 第一件事是确认**酒馆里跑的是哪一版**。
  * 控制台第一行的 `载入构建 xxx` 就是答案; 如果它和 dist 目录里的不一样, 说明导入的是旧文件。
  */
-export const 构建标记 = 'daoyan-2026-12-02-0a8cc392-P8p(无ACU证据防卡死+导演内置DM记忆与独立快模型)';
+export const 构建标记 = 'daoyan-2026-12-02-85a43348-P8q(指纹防串写+Abort中止+非破坏读池+记忆熔断+回响上限)';
 
 setActivePinia(pinia);
 captureConsole();
@@ -163,9 +164,11 @@ $(() => {
     }, 800);
   });
   useHost().events.onMessageDeleted(() => {
+    中止内置记忆压缩('楼层已删除');
     setTimeout(refreshAfterFloorChange, 2000);
   });
   useHost().events.onMessageSwiped(() => {
+    中止内置记忆压缩('楼层已切换滑动版本');
     refreshAfterFloorChange();
   });
   let lastChatId: string | null = null;
@@ -177,6 +180,8 @@ $(() => {
   useHost().events.onChatChanged((new_chat_id: string) => {
     if (lastChatId !== new_chat_id) {
       lastChatId = new_chat_id;
+      中止内置记忆压缩('已切换聊天');
+      重置记忆失败状态();
       handleChatChanged();
     }
   });

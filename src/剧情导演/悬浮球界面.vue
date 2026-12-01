@@ -1557,6 +1557,12 @@
               当前聊天已归档 <b>{{ (账本.内置记忆 || []).length }}</b> 条导演内置记忆
               <template v-if="账本.记忆审计?.来源"> · 上轮实际记忆源：<b>{{ 账本.记忆审计.来源 }}</b></template>
             </p>
+            <p v-if="记忆状态.连续失败次数 > 0" class="dj-err-line">
+              <span>
+                内置记忆后台压缩已连续失败 {{ 记忆状态.连续失败次数 }} 次{{ 记忆状态.冷却至 > Date.now() ? '（已进入冷却，暂不空打）' : '' }}：{{ 记忆状态.最近失败原因 || '请检查记忆模型配置' }}
+              </span>
+              <button class="dj-btn dj-mini" @click="重置记忆熔断">重置重试</button>
+            </p>
             <template v-if="设置.导演.记忆来源 === '自动' || 设置.导演.记忆来源 === '内置记忆'">
               <label class="dj-field inline">出窗压缩批大小（每 N 条出窗回复压 1 条）<input v-model.number="设置.导演.记忆压缩批大小" type="number" min="1" max="6" /></label>
               <p class="dj-hint">最新几层由导演直读原文；旧楼层滚出直读窗口并攒够 N 条后，后台异步压缩成 ~150 字编剧事实卡，不增加等待时间。</p>
@@ -1685,7 +1691,7 @@ import { 使用面板机制 } from '../共用/面板机制';
 // 列表类设置的文本 → 名单: 三家统一按换行切(逗号/顿号不再当分隔符)
 import { 解析名单 } from '../共用/世界书排除';
 import { 伏笔状态列表, 冲突阶段列表, 弧线阶段列表, 偏离度列表, 记忆来源列表, 节拍列表, 类型列表, 裂缝阶段列表, 两难状态列表, 倒计时状态列表, 错位状态列表, 因果债状态列表, 暴露阶段列表, 诱惑状态列表, 局势退路状态列表, type 伏笔状态, type 冲突阶段, type 死亡抉择, type 判据, type 伏笔, type 证据引用, type 章义务, type 裂缝阶段, type 两难状态, type 倒计时状态, type 错位状态, type 因果债状态, type 暴露阶段, type 诱惑状态, type 局势退路状态 } from './schema';
-import { 解析记忆接口配置 } from './导演记忆';
+import { 解析记忆接口配置, 读记忆运行状态, 重置记忆失败状态, type 记忆运行状态 } from './导演记忆';
 import { 判定达成 } from './章契约';
 import { 导出账本备份文本, 解析账本备份文本 } from './数据备份';
 import { klona } from 'klona';
@@ -2332,6 +2338,17 @@ const 记忆接口诊断 = computed(() => 诊断接口配置(解析记忆接口�
 const 记忆拉取中 = ref(false);
 const 记忆测试中 = ref(false);
 const 记忆测试结果 = ref<测试连接结果 | null>(null);
+const 记忆状态版本号 = ref(0);
+const 记忆状态 = computed<记忆运行状态>(() => {
+  void 记忆状态版本号.value;
+  void 账本.value.锚点楼层;
+  void 账本.value.内置记忆?.length;
+  return 读记忆运行状态();
+});
+function 重置记忆熔断() {
+  重置记忆失败状态();
+  记忆状态版本号.value += 1;
+}
 const 指标 = computed(() => 计算判据(账本.value));
 const 章起伏 = computed(() => 账本.value.指标?.本章累计?.起伏次数 ?? 0);
 /**
@@ -2667,6 +2684,7 @@ async function 点击测试记忆连接() {
   try {
     立即保存设置(设置.value);
     记忆测试结果.value = await 测试连接(解析记忆接口配置(设置.value));
+    if (记忆测试结果.value.可用) 重置记忆熔断();
   } catch (error) {
     记忆测试结果.value = { 可用: false, 类别: '未知', 提示: error instanceof Error ? error.message : String(error), 探测: [] };
   } finally {

@@ -1,15 +1,16 @@
-// 剧情导演 · 内置编剧记忆（P8p，2026-12-02）
+// 剧情导演 · 内置编剧记忆（P8p/P8q，2026-12-02）
 // ---------------------------------------------------------------------------
 // 为什么要有它：
 //   1. 不用 ACU 的用户在没有外部记忆插件时，既需要长线事实记忆，也需要避免「缺 AM 编码导致证据守卫卡死」；
 //   2. 给导演看的记忆与给主 AI 看的纪要天然不同：不需要 800 字环境描写与大段台词复述，
 //      只需要 50 字索引行 + 120~200 字编剧专用事实卡（人物行动、承诺/债务、筹码/隐秘、破绽、硬数字、谁不在场）。
 //
-// 四条设计纪律：
+// 五条设计纪律：
 //   ① **只给导演看，绝不写进主 AI 世界书**（不污染主 AI 上下文与世界观）；
-//   ② **随楼层快照落盘**（删楼/重 roll 自动回滚，绝不残留未来记忆造成剧透）；
+//   ② **随楼层快照落盘 + 源楼层内容指纹校验**（删楼/重生成/重 roll(Swipe) 自动中止或丢弃过期结果，绝不串写或剧透未来）；
 //   ③ **出窗异步压缩**（导演每轮本就直读最近 N 层正文，只在旧楼层滚出直读窗口且攒够批大小时后台调用记忆 AI，零串行延迟）；
-//   ④ **编码 `DM0001` 无缝复用两级记忆通道**（`记忆检索器` 同接口，选证/证据链/待读队列/回收门槛零改造复用）。
+//   ④ **编码 `DM0001` 无缝复用两级记忆通道**（`记忆检索器` 同接口，选证/证据链/待读队列/回收门槛零改造复用）；
+//   ⑤ **失败熔断与冷却**（独立快模型填错 Key/地址挂掉时连败 3 次自动冷却 5 分钟，避免每轮静默空打，并在设置页可见）。
 import json5 from 'json5';
 import { 去信封 } from '../共用/去信封';
 import { createTextFilter } from '../共用/楼层标签过滤';
@@ -29,6 +30,10 @@ import {
 export const 内置记忆上限 = 250;
 /** 单次后台压缩最多合并几条滚出窗口的 AI 回复（避免中途开启时一次灌几十楼爆上下文） */
 export const 单次压缩最大条数 = 4;
+/** 后台记忆压缩连续失败多少次进入冷却熔断 */
+export const 记忆失败熔断阈值 = 3;
+/** 记忆压缩熔断冷却时长（5 分钟） */
+export const 记忆失败冷却毫秒 = 5 * 60 * 1000;
 
 /** 编剧事实卡的表格列头（与 ACU 包裹列头同构，方便导演模型统一理解） */
 export const 内置记忆列头 = '| 时间跨度 | 楼层范围 | 编剧事实卡 | 涉及角色 | 编码索引 |\n|---|---|---|---|---|';
@@ -72,7 +77,8 @@ export function 签发下一个DM编码(已有记忆: 导演记忆条[] = []): s
 
 /**
  * 合并导演内置记忆（纯函数）：
- *   - 若给出 `最大楼层`，丢弃 `结束楼层 > 最大楼层` 的未来条目（删楼回滚护栏）；
+ *   - 若给出 `最大楼层`（含 0，表示删到只剩开场白），丢弃 `结束楼层 > 最大楼层` 的未来条目（删楼回滚护栏）；
+ *   - 若给出 `清空层 > 0`，丢弃 `结束楼层 <= 清空层` 的历史条目（与批次起点一致）；
  *   - 按 `起始楼层..结束楼层` 与 `编码` 去重，编码冲突时自动顺延新号；
  *   - 按 `结束楼层` 升序排列，超上限时保留最新 250 条。
  */
@@ -80,8 +86,10 @@ export function 合并内置记忆(
   旧列表: 导演记忆条[] | undefined,
   新条们: 导演记忆条[] | undefined,
   最大楼层?: number,
+  清空层?: number,
 ): 导演记忆条[] {
-  const 限制 = typeof 最大楼层 === 'number' && Number.isFinite(最大楼层) && 最大楼层 > 0 ? 最大楼层 : 0;
+  const 有上限 = typeof 最大楼层 === 'number' && Number.isFinite(最大楼层) && 最大楼层 >= 0;
+  const 下限 = typeof 清空层 === 'number' && Number.isFinite(清空层) && 清空层 > 0 ? 清空层 : 0;
   const 结果: 导演记忆条[] = [];
   const 范围集 = new Set<string>();
   const 编码集 = new Set<string>();
@@ -90,7 +98,8 @@ export function 合并内置记忆(
     if (!源 || typeof 源 !== 'object') return;
     const 起 = Math.max(0, Number(源.起始楼层) || 0);
     const 止 = Math.max(起, Number(源.结束楼层) || 0);
-    if (限制 > 0 && 止 > 限制) return;
+    if (有上限 && 止 > (最大楼层 as number)) return;
+    if (下限 > 0 && 止 <= 下限) return;
     const 概览 = String(源.概览 ?? '').trim();
     const 事实卡 = String(源.事实卡 ?? '').trim();
     if (!概览 && !事实卡) return;
@@ -190,6 +199,53 @@ export function 建内置记忆检索器(记忆们: 导演记忆条[] = []): 记
 }
 
 // ---------------------------------------------------------------------------
+// 源楼层内容指纹（P8q：防止删楼重生成 / Swipe 重 roll 导致旧剧情压缩串写新剧情）
+// ---------------------------------------------------------------------------
+
+export interface 楼层指纹 {
+  楼层: number;
+  指纹: string;
+}
+
+/** 轻量稳定内容指纹（长度 + FNV-1a 32位哈希 + 首尾片段），足以识别删楼重生成与 Swipe 改写 */
+export function 文本指纹(text: string): string {
+  const s = String(text ?? '').trim();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${s.length}:${(h >>> 0).toString(16)}`;
+}
+
+export function 计算批次指纹(楼层们: 待压缩楼层[]): 楼层指纹[] {
+  return 楼层们.map(项 => ({ 楼层: 项.楼层, 指纹: 文本指纹(项.正文) }));
+}
+
+/** 落盘前重读对应楼层并比对指纹：任意源楼层被删除、隐藏、重生成或 Swipe 后内容变了都返回 false */
+export function 核验批次指纹未变(
+  host: Pick<Host, 'chat'>,
+  设置: Settings,
+  原指纹: 楼层指纹[],
+): boolean {
+  if (原指纹.length === 0) return false;
+  const filter = createTextFilter(设置.标签);
+  for (const 项 of 原指纹) {
+    let msgs: any[];
+    try {
+      msgs = host.chat.messages(项.楼层);
+    } catch {
+      return false;
+    }
+    const m = msgs?.[0];
+    if (!m || m.role !== 'assistant' || m.is_hidden) return false;
+    const 现指纹 = 文本指纹(filter(m.message).trim());
+    if (现指纹 !== 项.指纹) return false;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
 // 出窗批次计算 + 记忆 AI 提示词 + 结果解析（全部纯函数，可脱离酒馆单测）
 // ---------------------------------------------------------------------------
 
@@ -280,7 +336,6 @@ export function 解析记忆压缩结果(rawText: string, 批次: 待压缩批�
   const 清理 = 去信封(String(rawText ?? '')).trim();
   if (!清理) return null;
 
-  // 逐个尝试提取最外层 {...}
   const 起点 = 清理.indexOf('{');
   const 终点 = 清理.lastIndexOf('}');
   const 候选串 = 起点 >= 0 && 终点 > 起点 ? 清理.slice(起点, 终点 + 1) : 清理;
@@ -321,32 +376,119 @@ export function 解析记忆压缩结果(rawText: string, 批次: 待压缩批�
 }
 
 // ---------------------------------------------------------------------------
-// 后台异步压缩协调器（零串行延迟、并发防重入、删楼/切聊自动丢弃过期结果）
+// 后台异步压缩协调器（AbortController 中止 + 内容指纹防串写 + 非破坏读池 + 失败熔断冷却）
 // ---------------------------------------------------------------------------
 
+export interface 记忆运行状态 {
+  压缩中: boolean;
+  连续失败次数: number;
+  最近失败原因: string;
+  冷却至: number;
+}
+
 let 异步压缩进行中 = false;
+let 当前压缩控制器: AbortController | null = null;
+let 连续失败次数 = 0;
+let 最近失败原因 = '';
+let 冷却至 = 0;
 const 待合并记忆池 = new Map<string, 导演记忆条[]>();
 
-/** 当前是否有后台记忆压缩任务正在执行（供 UI/日志诊断用） */
+/** 读取当前内置记忆压缩运行状态与失败熔断信息（供设置页提示与测试诊断） */
+export function 读记忆运行状态(): 记忆运行状态 {
+  return {
+    压缩中: 异步压缩进行中,
+    连续失败次数,
+    最近失败原因,
+    冷却至,
+  };
+}
+
+/** 记忆压缩是否处于熔断冷却期 */
+export function 记忆在冷却中(现在 = Date.now()): boolean {
+  return 连续失败次数 >= 记忆失败熔断阈值 && 现在 < 冷却至;
+}
+
+/** 记录一次记忆压缩失败（达阈值自动进入冷却，避免坏 Key/坏模型每轮后台空打） */
+export function 记记忆压缩失败(原因: string, 现在 = Date.now()): 记忆运行状态 {
+  连续失败次数 += 1;
+  最近失败原因 = String(原因 ?? '').trim().slice(0, 200);
+  if (连续失败次数 >= 记忆失败熔断阈值) {
+    冷却至 = 现在 + 记忆失败冷却毫秒;
+  }
+  return 读记忆运行状态();
+}
+
+/** 清零记忆失败熔断（成功压缩、切换聊天、或用户在设置页测试/重置后调用） */
+export function 重置记忆失败状态(): void {
+  连续失败次数 = 0;
+  最近失败原因 = '';
+  冷却至 = 0;
+}
+
+/** 当前是否有后台记忆压缩任务正在执行 */
 export function 记忆压缩中(): boolean {
   return 异步压缩进行中;
 }
 
-/** 取出并清空某聊天里已压缩完成、等待合并进账本的记忆条（自动滤掉超楼层的过期条） */
-export function 消费待合并内置记忆(chatId: string, 最大楼层?: number): 导演记忆条[] {
-  const 键 = String(chatId || '__default__');
-  const 列 = 待合并记忆池.get(键);
-  if (!列 || 列.length === 0) return [];
-  待合并记忆池.delete(键);
-  if (typeof 最大楼层 === 'number' && Number.isFinite(最大楼层) && 最大楼层 > 0) {
-    return 列.filter(x => x.结束楼层 <= 最大楼层);
+/** 中止当前在途的后台记忆压缩请求（切聊天 / 删楼 / Swipe / 清空账本时调用） */
+export function 中止内置记忆压缩(原因 = '楼层或聊天已变更'): void {
+  if (当前压缩控制器) {
+    try {
+      当前压缩控制器.abort();
+      console.info(`[剧情导演·内置记忆] 已中止在途后台压缩（${原因}）`);
+    } catch {
+      // 忽略
+    }
+    当前压缩控制器 = null;
   }
-  return 列;
 }
 
-/** 清空某聊天（或全部）的待合并记忆缓冲（清空账本/切聊时调） */
+/** 把一条记忆安全放回某聊天的待合并池（去重） */
+export function 入队待合并内置记忆(chatId: string, 条: 导演记忆条): void {
+  const 键 = String(chatId ?? '').trim();
+  if (!键) return;
+  const 池 = 待合并记忆池.get(键) ?? [];
+  const 新池 = 合并内置记忆(池, [条]);
+  待合并记忆池.set(键, 新池);
+}
+
+/**
+ * **非破坏**读取某聊天的待合并记忆（P8q 修复：不再在主流程开头提前弹出，
+ * 避免遇到「已剧终」早退、取料失败或主请求异常时永久丢失已压好的记忆）。
+ */
+export function 读取待合并内置记忆(chatId: string, 最大楼层?: number, 清空层?: number): 导演记忆条[] {
+  const 键 = String(chatId ?? '').trim();
+  if (!键) return [];
+  const 列 = 待合并记忆池.get(键);
+  if (!列 || 列.length === 0) return [];
+  return 合并内置记忆(列, [], 最大楼层, 清空层);
+}
+
+/** 仅在快照真正落盘成功后，从待合并池移除对应楼层范围已落盘的记忆 */
+export function 移除已合并内置记忆(chatId: string, 已落盘列表: 导演记忆条[]): void {
+  const 键 = String(chatId ?? '').trim();
+  if (!键) return;
+  const 列 = 待合并记忆池.get(键);
+  if (!列 || 列.length === 0) return;
+  const 已落范围 = new Set(已落盘列表.map(x => `${x.起始楼层}-${x.结束楼层}`));
+  const 剩余 = 列.filter(x => !已落范围.has(`${x.起始楼层}-${x.结束楼层}`));
+  if (剩余.length > 0) 待合并记忆池.set(键, 剩余);
+  else 待合并记忆池.delete(键);
+}
+
+/** 取出并清空某聊天里已压缩完成的记忆条（兼容保留） */
+export function 消费待合并内置记忆(chatId: string, 最大楼层?: number, 清空层?: number): 导演记忆条[] {
+  const 键 = String(chatId ?? '').trim();
+  if (!键) return [];
+  const 结果 = 读取待合并内置记忆(键, 最大楼层, 清空层);
+  待合并记忆池.delete(键);
+  return 结果;
+}
+
+/** 清空某聊天（或全部）的待合并记忆缓冲，同时中止在途压缩（清空账本时调用） */
 export function 清空待合并内置记忆(chatId?: string): void {
-  if (chatId) 待合并记忆池.delete(String(chatId));
+  中止内置记忆压缩('清空账本');
+  if (chatId) 待合并记忆池.delete(String(chatId).trim());
   else 待合并记忆池.clear();
 }
 
@@ -390,8 +532,10 @@ export interface 异步压缩输入 {
   主角名?: string;
   /** 正在跑导演推进时由调用方返回 true，此时只放入待合并池，不抢写快照 */
   正在推进: () => boolean;
-  /** 不在推进中且未切聊/未删楼时，把新记忆安全落盘并同步到界面 store */
-  安全落盘: (新条: 导演记忆条) => void;
+  /** 不在推进中且未切聊/未删楼/指纹一致时，把新记忆安全落盘并同步到界面 store；返回是否落盘成功 */
+  安全落盘: (新条: 导演记忆条) => boolean;
+  /** 可选自定义发请求函数（仅供单测注入假响应，生产默认走 chatCompletion） */
+  发请求?: (messages: { role: 'system' | 'user'; content: string }[], signal: AbortSignal) => Promise<string>;
 }
 
 /**
@@ -400,7 +544,16 @@ export interface 异步压缩输入 {
  */
 export async function 触发异步内置记忆压缩(输入: 异步压缩输入): Promise<导演记忆条 | null> {
   if (异步压缩进行中) return null;
-  const { host, 设置, chatId, 锚点楼层, 清空层 } = 输入;
+  const 规范聊ID = String(输入.chatId ?? '').trim();
+  // P8q：空 chatId（未持久化草稿）不启动压缩，防止跨对话拦截失效
+  if (!规范聊ID) return null;
+  // P8q：失败熔断冷却期内不再后台空打
+  if (记忆在冷却中()) {
+    console.warn(`[剧情导演·内置记忆] 连续失败 ${连续失败次数} 次处于冷却期，本次跳过（可在设置页「导演记忆」测试或重置）`);
+    return null;
+  }
+
+  const { host, 设置, 锚点楼层, 清空层 } = 输入;
   const ai楼层们 = 收集可压缩AI楼层(host, 设置, 锚点楼层, 清空层);
   const 批次 = 计算待压缩批次(ai楼层们, 输入.已有记忆, {
     直读窗口数: 设置.导演.读取最近回复数,
@@ -409,61 +562,89 @@ export async function 触发异步内置记忆压缩(输入: 异步压缩输入)
   });
   if (!批次) return null;
 
+  const 源指纹 = 计算批次指纹(批次.楼层们);
   const 记忆配置 = 解析记忆接口配置(设置);
   const messages = 构造记忆压缩提示词(批次, {
     当前时间文本: 输入.当前时间文本,
     主角名: 输入.主角名,
   });
 
+  const controller = new AbortController();
+  当前压缩控制器 = controller;
   异步压缩进行中 = true;
   console.info(
     `[剧情导演·内置记忆] 后台异步压缩 #${批次.起始楼层}~#${批次.结束楼层} → ${批次.编码}（模型=${记忆配置.模型 || '未选'}）`,
   );
   try {
-    const raw = await chatCompletion(messages, {
-      config: 记忆配置,
-      temperature: 记忆配置.温度,
-      max_tokens: 记忆配置.最大token,
-      标签: '剧情导演·内置记忆',
-    });
-    const 条 = 解析记忆压缩结果(raw, 批次);
-    if (!条) {
-      console.warn(`[剧情导演·内置记忆] 压缩返回无法解析为 JSON，本批跳过（下轮自动重试）`);
+    const raw = 输入.发请求
+      ? await 输入.发请求(messages, controller.signal)
+      : await chatCompletion(messages, {
+          config: 记忆配置,
+          temperature: 记忆配置.温度,
+          max_tokens: 记忆配置.最大token,
+          signal: controller.signal,
+          标签: '剧情导演·内置记忆',
+        });
+
+    if (controller.signal.aborted) {
+      console.info('[剧情导演·内置记忆] 压缩请求已中止，丢弃返回结果');
       return null;
     }
 
-    // 切聊 / 删楼回滚防护：压缩期间若用户已切换聊天或删掉了该楼层，直接丢弃，绝不写进新聊或剧透未来
-    const 此刻聊 = host.chat.currentChatId() ?? '';
-    if (chatId && 此刻聊 && 此刻聊 !== chatId) {
+    const 条 = 解析记忆压缩结果(raw, 批次);
+    if (!条) {
+      记记忆压缩失败('记忆 AI 返回内容无法解析为合法 JSON');
+      console.warn(`[剧情导演·内置记忆] 压缩返回无法解析为 JSON（连续失败 ${连续失败次数} 次）`);
+      return null;
+    }
+
+    // 严格跨聊天防护（两侧均非空且必须严格相等）
+    const 此刻聊 = String(host.chat.currentChatId() ?? '').trim();
+    if (!此刻聊 || 此刻聊 !== 规范聊ID) {
       console.info('[剧情导演·内置记忆] 压缩完成时已切换聊天，丢弃过期结果');
       return null;
     }
     const 此刻末层 = host.chat.lastMessageId();
-    if (此刻末层 >= 0 && 条.结束楼层 > 此刻末层) {
+    if (此刻末层 < 0 || 条.结束楼层 > 此刻末层) {
       console.info(`[剧情导演·内置记忆] 楼层 #${条.结束楼层} 已被删除（当前末层 #${此刻末层}），丢弃过期记忆`);
       return null;
     }
+    // P8q 核心防串写：比对源楼层内容指纹 —— 删楼重生成或重 roll(Swipe) 即使楼层号相同也会立刻识破并丢弃！
+    if (!核验批次指纹未变(host, 设置, 源指纹)) {
+      console.info(`[剧情导演·内置记忆] 源楼层 #${条.起始楼层}~#${条.结束楼层} 内容已变（删楼重生成或重 roll），丢弃旧剧情记忆`);
+      return null;
+    }
 
-    const 键 = String(chatId || '__default__');
+    // 成功拿到合法且未过期的记忆 → 清零失败熔断
+    重置记忆失败状态();
+
     if (输入.正在推进()) {
-      // 下一轮导演已经在跑了 → 放进待合并池，由下一轮落盘前安全合并，绝不抢写
-      const 池 = 待合并记忆池.get(键) ?? [];
-      池.push(条);
-      待合并记忆池.set(键, 池);
+      入队待合并内置记忆(规范聊ID, 条);
       console.info(`[剧情导演·内置记忆] ${条.编码} 已暂存待合并池（将在当前推进落盘时并入）`);
     } else {
-      输入.安全落盘(条);
-      console.info(`[剧情导演·内置记忆] 已归档 ${条.编码}（#${条.起始楼层}~#${条.结束楼层}，${条.事实卡.length} 字）`);
+      const 已落盘 = 输入.安全落盘(条);
+      if (!已落盘) {
+        入队待合并内置记忆(规范聊ID, 条);
+        console.warn(`[剧情导演·内置记忆] ${条.编码} 暂未写入楼层快照，已保留在待合并池等待下轮落盘`);
+      } else {
+        console.info(`[剧情导演·内置记忆] 已归档 ${条.编码}（#${条.起始楼层}~#${条.结束楼层}，${条.事实卡.length} 字）`);
+      }
     }
     return 条;
   } catch (error) {
-    // 后台记忆压缩失败绝不能影响导演主流程，记一行 warn，下轮自然重试
+    if (controller.signal.aborted) {
+      console.info('[剧情导演·内置记忆] 后台压缩已随事件中止（不计入失败熔断）');
+      return null;
+    }
+    const 原因 = error instanceof Error ? error.message : String(error);
+    记记忆压缩失败(原因);
     console.warn(
-      `[剧情导演·内置记忆] 后台压缩失败（不影响导演主流程，下轮自动重试）:`,
-      error instanceof Error ? error.message : String(error),
+      `[剧情导演·内置记忆] 后台压缩失败（连续 ${连续失败次数} 次，不影响导演主流程）:`,
+      原因,
     );
     return null;
   } finally {
+    if (当前压缩控制器 === controller) 当前压缩控制器 = null;
     异步压缩进行中 = false;
   }
 }

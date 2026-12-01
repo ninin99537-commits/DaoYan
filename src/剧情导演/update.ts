@@ -5,7 +5,12 @@ import { chatCompletion, maskBaseUrl, 诊断接口配置 } from './api';
 import { getSettings } from './settings';
 import { useDeathStore, useDebugStore, useStateStore, useUpdatingStore } from './state';
 import { loadData, saveData, discardSnapshotAt, 保存推进结果 } from './快照';
-import { 合并内置记忆, 消费待合并内置记忆, 触发异步内置记忆压缩 } from './导演记忆';
+import {
+  合并内置记忆,
+  读取待合并内置记忆,
+  移除已合并内置记忆,
+  触发异步内置记忆压缩,
+} from './导演记忆';
 // 熔断/离线 + 书纲覆盖 + 玩家纸条的读写都在 运行状态.ts —— 从那边直接拿, 免得同一模块经"快照的转发"又走一条路
 import {
   读离线状态,
@@ -302,16 +307,18 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       return;
     }
     let data = loadData();
-    // P8p：合并上一轮后台异步压缩完成、尚未落盘的导演内置记忆（按当前末层裁剪防删楼残留）
-    const 发起前待并 = 消费待合并内置记忆(发起聊天 ?? '', Math.max(0, useHost().chat.lastMessageId()));
-    if (发起前待并.length > 0) {
-      data = { ...data, 内置记忆: 合并内置记忆(data.内置记忆, 发起前待并, Math.max(0, useHost().chat.lastMessageId())) };
-    }
     // F 剧终停引擎: 剧终后自动路径整体跳过(不调引擎、不注入); 手动推进也拦, 出口是面板「清除已剧终」
     if (data.已剧终) {
       if (force) toastWarning('剧情导演: 已剧终——如需继续, 请先在面板点「清除已剧终」', '剧情导演');
       else console.info('[剧情导演] 已剧终, 自动路径整体跳过(不调引擎、不注入)');
       return;
+    }
+    // P8q：非破坏读取上一轮后台异步压缩完成、尚未落盘的导演内置记忆（放在 已剧终 早退之后，且仅在落盘成功后才从池中移除）
+    const 发起末层 = Math.max(0, useHost().chat.lastMessageId());
+    const 发起清空层 = Number(data.清空层) || 0;
+    const 发起前待并 = 读取待合并内置记忆(发起聊天 ?? '', 发起末层, 发起清空层);
+    if (发起前待并.length > 0) {
+      data = { ...data, 内置记忆: 合并内置记忆(data.内置记忆, 发起前待并, 发起末层, 发起清空层) };
     }
     // 取料已独立成 module(候选三): 读哪几层楼 / 怎么过滤 / 拼什么消息 都在 取料.ts
     // 第二轮方案 2.1: 用户对书纲的覆盖(聊天变量, 不随快照回滚)
@@ -804,9 +811,9 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       账本.死亡抉择 = '';
     }
 
-    // P8p：落盘前合并推进期间到达的异步内置记忆，并按 anchorFloor 裁剪，保证删楼回滚绝无未来记忆残留
-    const 推进中待并 = 消费待合并内置记忆(发起聊天 ?? '', anchorFloor);
-    const 合并后内置 = 合并内置记忆(data.内置记忆, 推进中待并, anchorFloor);
+    // P8q：落盘前非破坏读取推进期间到达的异步内置记忆，并按 anchorFloor 与 清空层 双侧裁剪，保证删楼/清空绝无残留
+    const 推进中待并 = 读取待合并内置记忆(发起聊天 ?? '', anchorFloor, Number(data.清空层) || 0);
+    const 合并后内置 = 合并内置记忆(data.内置记忆, 推进中待并, anchorFloor, Number(data.清空层) || 0);
     if (合并后内置.length > 0) 账本.内置记忆 = 合并后内置;
     else delete 账本.内置记忆;
 
@@ -840,6 +847,11 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       }
       // ② 不注世界书、不清连败、不弹成功 —— 直接走失败分支的统一出口
       throw new Error(`账本没能落盘(楼层可能已被删除或变量写入失败), 界面已回到上一次保存的账本`);
+    }
+
+    // P8q：仅在快照真正落盘成功后，才从待合并池移除本次已写入快照的记忆条（防异常/早退丢记忆）
+    if (合并后内置.length > 0) {
+      移除已合并内置记忆(发起聊天 ?? '', 合并后内置);
     }
 
     // P8l: 推进落盘成功后消费本轮用过的玩家纸条与暂缓催戏计数（先写再更新 stateStore.data，面板 watcher 立即读到新计数）
@@ -955,11 +967,12 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
         安全落盘: 新条 => {
           const 现账 = stateStore.data;
           const 现锚 = Number(现账.锚点楼层) || 0;
-          if (现锚 < 新条.结束楼层) return;
-          const 并后 = 合并内置记忆(现账.内置记忆, [新条], 现锚);
+          if (现锚 < 新条.结束楼层) return false;
+          const 并后 = 合并内置记忆(现账.内置记忆, [新条], 现锚, Number(现账.清空层) || 0);
           const 新账: 导演账本 = { ...现账, 内置记忆: 并后 };
-          stateStore.data = 新账;
-          saveData(新账);
+          const 成功 = saveData(新账);
+          if (成功) stateStore.data = 新账;
+          return 成功;
         },
       });
     }
