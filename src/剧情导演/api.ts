@@ -8,7 +8,7 @@
 // 却不知道只是"这条路走不通"。降级标记只在本次页面有效, 重新加载后会再试一次直连。
 import { useHost } from './host';
 import { getSettings } from './settings';
-import type { ApiConfig } from './schema';
+import type { ApiConfig, EmbeddingApiConfig } from './schema';
 import { toastWarning } from './toast';
 
 export function normalizeBaseUrl(url: string): string {
@@ -574,4 +574,90 @@ export async function 测试连接(configOverride?: Partial<ApiConfig>): Promise
     提示: `两次探测都只拿到思维链、没有正文: 请把「最大输出Token」再调大(当前 ${配置.最大token}, 回退值 ≥16384)或换非推理模型`,
     探测,
   };
+}
+
+/** 构造向量端点 URL（兼容已带 /embeddings 或以 # 强制原样的地址） */
+export function 构造向量端点(地址: string): string {
+  const base = normalizeBaseUrl(地址);
+  if (!base) return '';
+  return /\/embeddings$/i.test(base) ? base : `${base}/embeddings`;
+}
+
+/**
+ * 调用 OpenAI 兼容 `/embeddings` 接口（P8r 导演内置记忆向量召回用）。
+ * 带独立短超时与外部中止信号；失败直接抛错，由上层秒降级回纯本地 BM25。
+ */
+export async function fetchEmbeddings(
+  texts: string[],
+  config: Pick<EmbeddingApiConfig, '地址' | '密钥' | '模型' | '超时毫秒'>,
+  options: { signal?: AbortSignal } = {},
+): Promise<number[][]> {
+  if (!Array.isArray(texts) || texts.length === 0) return [];
+  const url = 构造向量端点(config.地址);
+  if (!url) throw new Error('向量接口地址未填写');
+  const model = String(config.模型 ?? '').trim();
+  if (!model) throw new Error('向量模型名未填写');
+
+  const timeoutMs = Math.max(1000, Math.min(30000, Number(config.超时毫秒) || 5000));
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (options.signal) {
+    if (options.signal.aborted) controller.abort();
+    else options.signal.addEventListener('abort', onAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: 直连请求头(config.密钥),
+      body: JSON.stringify({ model, input: texts }),
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    if (!response.ok) throw new Error(可读错误(response.status, text));
+    let data: any;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error(`向量接口返回非 JSON: ${text.slice(0, 200)}`);
+    }
+    const items = Array.isArray(data?.data) ? data.data : [];
+    if (items.length < texts.length) {
+      throw new Error(`向量返回条数不足（请求 ${texts.length} 条，返回 ${items.length} 条）`);
+    }
+    const sorted = [...items].sort((a, b) => (Number(a?.index) || 0) - (Number(b?.index) || 0));
+    const vectors: number[][] = [];
+    for (let i = 0; i < texts.length; i++) {
+      const emb = sorted[i]?.embedding;
+      if (!Array.isArray(emb) || emb.length === 0 || !Number.isFinite(Number(emb[0]))) {
+        throw new Error(`第 ${i + 1} 条向量格式无效`);
+      }
+      vectors.push(emb.map((v: unknown) => Number(v) || 0));
+    }
+    return vectors;
+  } catch (error) {
+    if (controller.signal.aborted && !options.signal?.aborted) {
+      throw new Error(`向量接口超时（${timeoutMs}ms）`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    if (options.signal) options.signal.removeEventListener('abort', onAbort);
+  }
+}
+
+/** 面板「测试向量接口」用：探测 1 条短文本并返回向量维度 */
+export async function 测试向量连接(
+  config: Pick<EmbeddingApiConfig, '地址' | '密钥' | '模型' | '超时毫秒'>,
+): Promise<{ 可用: boolean; 维度?: number; 提示: string }> {
+  const url = 构造向量端点(config.地址);
+  if (!url) return { 可用: false, 提示: '请先填写向量接口地址' };
+  if (!String(config.模型 ?? '').trim()) return { 可用: false, 提示: '请先填写或选择向量模型名' };
+  try {
+    const [vec] = await fetchEmbeddings(['剧情导演向量召回连通性测试'], config);
+    return { 可用: true, 维度: vec.length, 提示: `向量接口可用（${vec.length} 维，模型 ${config.模型}）` };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    return { 可用: false, 提示: `向量接口测试失败: ${msg}` };
+  }
 }

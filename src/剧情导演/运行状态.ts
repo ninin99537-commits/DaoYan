@@ -6,10 +6,13 @@
 // 拆出来之后: 存储管账本, 运行状态管熔断与剧终标记, 两边各自能单测。
 import { klona } from 'klona';
 import { useHost } from './host';
+import type { 导演记忆条 } from './schema';
 import { toastError } from './toast';
 import { 规范化书纲覆盖, 空书纲覆盖, type 书纲覆盖 } from './书纲';
 
 export const STORAGE_KEY = '剧情导演';
+/** 导演内置记忆单份聊天级存储键（P8r：全量保留但不再在 30 份楼层快照里重复复印 30 遍） */
+export const 内置记忆存储键 = '剧情导演_内置记忆';
 export const DATA_VERSION = 1;
 
 /** 引擎离线状态(熔断): 存**聊天变量 meta** —— 失败时账本快照根本不落盘, 存快照会丢; 也不存全局(跨聊天串味) */
@@ -84,10 +87,18 @@ function 解析离线(raw: any): 离线状态 {
  * 下次 `loadData` 从 `meta.快照楼层` 往前找就找不到这份 → 回退到更早的快照。
  * **面板说"已保存"，引擎用的却是旧账本** —— 这是静默的数据分叉，不是"少一条日志"。
  */
-export function saveMeta(meta: ChatMeta): boolean {
+export function saveMeta(
+  meta: ChatMeta,
+  选项?: { 同步内置记忆?: 导演记忆条[] | null },
+): boolean {
   try {
     useHost().vars.update(variables => {
       variables[STORAGE_KEY] = klona(meta);
+      if (选项 && '同步内置记忆' in 选项) {
+        const 列 = Array.isArray(选项.同步内置记忆) ? 规范化内置记忆列表(选项.同步内置记忆) : [];
+        if (列.length > 0) variables[内置记忆存储键] = klona(列);
+        else delete variables[内置记忆存储键];
+      }
       return variables;
     }, { type: 'chat' });
     return true;
@@ -96,6 +107,95 @@ export function saveMeta(meta: ChatMeta): boolean {
     toastError(`剧情导演: 保存元数据失败 ${error instanceof Error ? error.message : String(error)}`, '剧情导演');
     return false;
   }
+}
+
+function 规范化内置记忆列表(raw: unknown): 导演记忆条[] {
+  if (!Array.isArray(raw)) return [];
+  const out: 导演记忆条[] = [];
+  for (const x of raw) {
+    if (!x || typeof x !== 'object') continue;
+    const 编码 = String((x as any).编码 ?? '').trim().toUpperCase();
+    const 概览 = String((x as any).概览 ?? '').trim();
+    const 事实卡 = String((x as any).事实卡 ?? '').trim();
+    if (!编码 || (!概览 && !事实卡)) continue;
+    const 起始楼层 = Math.max(0, Number((x as any).起始楼层) || 0);
+    const 结束楼层 = Math.max(起始楼层, Number((x as any).结束楼层) || 0);
+    const 角色 = Array.isArray((x as any).涉及角色)
+      ? (x as any).涉及角色.map((r: unknown) => String(r ?? '').trim()).filter(Boolean)
+      : [];
+    out.push({
+      编码,
+      起始楼层,
+      结束楼层,
+      时间跨度: String((x as any).时间跨度 ?? '').trim(),
+      概览,
+      事实卡,
+      ...(角色.length > 0 ? { 涉及角色: 角色 } : {}),
+    });
+  }
+  return out;
+}
+
+/** 快速比对两份内置记忆数组是否完全一致（避免无变化时触发多余的聊天变量存盘） */
+export function 内置记忆等价(a: 导演记忆条[] | undefined, b: 导演记忆条[] | undefined): boolean {
+  const la = Array.isArray(a) ? a : [];
+  const lb = Array.isArray(b) ? b : [];
+  if (la.length !== lb.length) return false;
+  for (let i = 0; i < la.length; i++) {
+    const x = la[i];
+    const y = lb[i];
+    if (
+      x.编码 !== y.编码 ||
+      x.起始楼层 !== y.起始楼层 ||
+      x.结束楼层 !== y.结束楼层 ||
+      x.时间跨度 !== y.时间跨度 ||
+      x.概览 !== y.概览 ||
+      x.事实卡 !== y.事实卡 ||
+      (x.涉及角色?.join('\u0001') ?? '') !== (y.涉及角色?.join('\u0001') ?? '')
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 读取当前聊天的单份全量内置记忆主本（读不到或异常 → 空数组） */
+export function 读聊天内置记忆(): 导演记忆条[] {
+  try {
+    return 规范化内置记忆列表(useHost().vars.get({ type: 'chat' })?.[内置记忆存储键]);
+  } catch {
+    return [];
+  }
+}
+
+/** 写入当前聊天的单份全量内置记忆主本（与现有完全一致时跳过写盘，降低存盘卡顿） */
+export function 写聊天内置记忆(记忆们: 导演记忆条[] | undefined): boolean {
+  const 规范 = 规范化内置记忆列表(记忆们);
+  try {
+    const 现有 = 读聊天内置记忆();
+    if (内置记忆等价(现有, 规范)) return true;
+    useHost().vars.update(variables => {
+      if (规范.length > 0) variables[内置记忆存储键] = klona(规范);
+      else delete variables[内置记忆存储键];
+      return variables;
+    }, { type: 'chat' });
+    return true;
+  } catch (error) {
+    console.error('[剧情导演] 保存内置记忆失败:', error);
+    return false;
+  }
+}
+
+/** 删楼 / 清空后同步裁剪聊天级内置记忆（只保留 `结束楼层 <= 最大楼层` 且 `> 清空层` 的条目；无变化不写盘） */
+export function 裁剪聊天内置记忆(最大楼层: number, 清空层 = 0): boolean {
+  const 限 = Number.isFinite(最大楼层) ? Math.max(0, Math.floor(最大楼层)) : -1;
+  if (限 < 0) return false;
+  const 现有 = 读聊天内置记忆();
+  if (现有.length === 0) return true;
+  const 下限 = Math.max(0, Number(清空层) || 0);
+  const 保留 = 现有.filter(条 => 条.结束楼层 <= 限 && (下限 <= 0 || 条.结束楼层 > 下限));
+  if (保留.length === 现有.length) return true;
+  return 写聊天内置记忆(保留);
 }
 
 /** 读整份 meta(读不到/形状不对 → 空 meta, 不抛) */

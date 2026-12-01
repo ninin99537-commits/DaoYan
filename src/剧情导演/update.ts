@@ -4,7 +4,7 @@
 import { chatCompletion, maskBaseUrl, 诊断接口配置 } from './api';
 import { getSettings } from './settings';
 import { useDeathStore, useDebugStore, useStateStore, useUpdatingStore } from './state';
-import { loadData, saveData, discardSnapshotAt, 保存推进结果 } from './快照';
+import { loadData, discardSnapshotAt, 保存推进结果 } from './快照';
 import {
   合并内置记忆,
   读取待合并内置记忆,
@@ -23,6 +23,7 @@ import {
   读玩家纸条,
   写玩家纸条,
   消费玩家纸条,
+  写聊天内置记忆,
 } from './运行状态';
 import { 需要生成书纲, type 书纲覆盖 } from './书纲';
 import type { Settings } from './schema';
@@ -969,9 +970,9 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
           const 现锚 = Number(现账.锚点楼层) || 0;
           if (现锚 < 新条.结束楼层) return false;
           const 并后 = 合并内置记忆(现账.内置记忆, [新条], 现锚, Number(现账.清空层) || 0);
-          const 新账: 导演账本 = { ...现账, 内置记忆: 并后 };
-          const 成功 = saveData(新账);
-          if (成功) stateStore.data = 新账;
+          // P8r：内置记忆单份存聊天级变量，后台落盘无需重写楼层快照与 meta，零多余存盘卡顿
+          const 成功 = 写聊天内置记忆(并后);
+          if (成功) stateStore.data = { ...现账, 内置记忆: 并后 };
           return 成功;
         },
       });

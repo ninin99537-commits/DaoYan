@@ -3,9 +3,10 @@ import { pinia } from './pinia';
 import { getSettings, 旧版残留键, 清掉旧版残留键, 迁移故事类型名 } from './settings';
 import { 清空导演条目 } from './世界书落点';
 import { captureConsole, useDeathStore, useDebugStore, useStateStore, 读离线状态 } from './state';
-import { 熔断可放行, 熔断冷却毫秒 } from './运行状态';
+import { 熔断可放行, 熔断冷却毫秒, 裁剪聊天内置记忆 } from './运行状态';
 import { updateDirector } from './update';
 import { 中止内置记忆压缩, 重置记忆失败状态 } from './导演记忆';
+import { 重置向量失败状态 } from './记忆向量';
 import { remove本幕指令, renew本幕指令, sync编剧备忘, sync本幕指令 } from './注入';
 import { toastWarning, 设提示档位 } from './toast';
 /** 2026-11-13 A 案: "疑似旧条目"只提示一次 —— 每次启动都弹等于噪音 */
@@ -20,7 +21,7 @@ import './悬浮球界面';
  * 为什么要有: "发一条消息被调用多次"这类问题, 第一件事是确认**酒馆里跑的是哪一版**。
  * 控制台第一行的 `载入构建 xxx` 就是答案; 如果它和 dist 目录里的不一样, 说明导入的是旧文件。
  */
-export const 构建标记 = 'daoyan-2026-12-02-85a43348-P8q(指纹防串写+Abort中止+非破坏读池+记忆熔断+回响上限)';
+export const 构建标记 = 'daoyan-2026-12-02-e32ad978-P8r(动态BM25+可选向量IndexedDB+单份记忆存储+重roll防串写)';
 
 setActivePinia(pinia);
 captureConsole();
@@ -165,10 +166,24 @@ $(() => {
   });
   useHost().events.onMessageDeleted(() => {
     中止内置记忆压缩('楼层已删除');
+    try {
+      const 末层 = useHost().chat.lastMessageId();
+      if (末层 >= 0) 裁剪聊天内置记忆(末层);
+    } catch {
+      // 忽略
+    }
     setTimeout(refreshAfterFloorChange, 2000);
   });
-  useHost().events.onMessageSwiped(() => {
+  useHost().events.onMessageSwiped((messageId?: number) => {
     中止内置记忆压缩('楼层已切换滑动版本');
+    // P8r 边界补强：若用户删回更早楼层后对该楼原位重 roll(Swipe)，清掉覆盖该楼及之后的旧 DM，
+    // 等新版本出窗后重新压缩（正常重 roll 最新楼时该楼尚未进 DM，裁剪内部检测到无变化会直接零写盘跳过）
+    try {
+      const 标 = typeof messageId === 'number' && Number.isFinite(messageId) ? messageId : useHost().chat.lastMessageId();
+      if (标 > 0) 裁剪聊天内置记忆(标 - 1);
+    } catch {
+      // 忽略
+    }
     refreshAfterFloorChange();
   });
   let lastChatId: string | null = null;
@@ -182,6 +197,7 @@ $(() => {
       lastChatId = new_chat_id;
       中止内置记忆压缩('已切换聊天');
       重置记忆失败状态();
+      重置向量失败状态();
       handleChatChanged();
     }
   });

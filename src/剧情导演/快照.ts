@@ -15,8 +15,8 @@ import { 错误文本 } from './世界书落点';
 // STORAGE_KEY / DATA_VERSION 随离线熔断一起搬进了 运行状态.ts(两者都只服务 chat meta 与快照登记)。
 // 这里 import 进来自己用; STORAGE_KEY 仍原样再导出(调用方从 快照 取它), DATA_VERSION 没有外部
 // 消费者就**不再转发** —— 转发没人用的名字, 只会让"这个符号谁拥有"多出一条假路径。
-import { STORAGE_KEY, DATA_VERSION, 写玩家纸条, 空玩家纸条 } from './运行状态';
-import { 清空待合并内置记忆 } from './导演记忆';
+import { STORAGE_KEY, DATA_VERSION, 写玩家纸条, 读玩家纸条, 空玩家纸条, 读聊天内置记忆, 内置记忆等价 } from './运行状态';
+import { 清空待合并内置记忆, 合并内置记忆 } from './导演记忆';
 // 楼层快照的索引/有效性/护栏已抽到共用层（2026-11-20 C1）。
 // ⚠ **只接了读路径**：写入路径有 consumeClearLayer / 手改锚点选择 / 本体裁剪那套，内核没有。
 import { 取最新有效 } from '../共用/楼层快照';
@@ -117,14 +117,19 @@ export function loadData(): 导演账本 {
         if (!saveMeta(meta)) console.error('[剧情导演] 清理失效快照楼层后, meta 没写回去 —— 下次装载会再清理一遍');
       }
       const snapshot = 读结果.载荷;
+      const 清洗后 = sanitizeSnapshot(snapshot);
+      // P8r：内置记忆本体改存聊天级变量单份（不再复印 30 遍进楼层快照）；同时向后兼容老楼层快照里嵌着的 内置记忆
+      const 合并后内置 = 合并内置记忆(读聊天内置记忆(), 清洗后.内置记忆, 读结果.楼层, meta.清空层);
       const 账: 导演账本 = {
-        ...sanitizeSnapshot(snapshot),
+        ...清洗后,
+        ...(合并后内置.length > 0 ? { 内置记忆: 合并后内置 } : { 内置记忆: undefined }),
         锚点楼层: 读结果.楼层,
         处理到楼层: Number(snapshot.处理到楼层) || 0,
         清空层: meta.清空层,
         // 已剧终双写取"或": 账本侧随快照回退, meta 侧不会 → 剧终不该被删楼/回退悄悄撤销
         已剧终: !!snapshot.已剧终 || !!meta.已剧终,
       };
+      if (!账.内置记忆) delete 账.内置记忆;
       // 第二轮方案 2.1: 用户对书纲的编辑/锁定/否决**不随快照回滚**, 每次装载都叠上来
       账.书纲 = 叠加覆盖(账.书纲 ?? null, 读书纲覆盖());
       return 账;
@@ -135,7 +140,19 @@ export function loadData(): 导演账本 {
       meta.快照楼层 = meta.快照楼层.filter(楼层 => !读结果.已删楼层.includes(楼层));
       if (!saveMeta(meta)) console.error('[剧情导演] 清理失效快照楼层后, meta 没写回去 —— 下次装载会再清理一遍');
     }
-    const 账 = { ...emptyData(), 清空层: meta.清空层, 已剧终: !!meta.已剧终 };
+    let 当前末层 = -1;
+    try {
+      当前末层 = useHost().chat.lastMessageId();
+    } catch {
+      当前末层 = -1;
+    }
+    const 聊天记忆 = 当前末层 >= 0 ? 合并内置记忆(读聊天内置记忆(), [], 当前末层, meta.清空层) : [];
+    const 账: 导演账本 = {
+      ...emptyData(),
+      ...(聊天记忆.length > 0 ? { 内置记忆: 聊天记忆 } : {}),
+      清空层: meta.清空层,
+      已剧终: !!meta.已剧终,
+    };
     账.书纲 = 叠加覆盖(账.书纲 ?? null, 读书纲覆盖());
     return 账;
   } catch (error) {
@@ -200,11 +217,14 @@ function buildSnapshotPayload(data: 导演账本, anchorFloor: number, processed
   if (!message) return null;
   // 2026-11-12(架构深化 ①): 数据部分由 `账本字段表` 派生 —— 这里不再逐个列字段。
   // 以前"存了没读/读了没存"只能靠一个正则扫源码的用例兜着, 现在是结构性的。
+  // P8r：内置记忆全量本体改存聊天级单份变量，不复印 30 遍进楼层快照，避免聊天文件膨胀 30 倍。
+  const 数据载荷 = 快照载荷(data);
+  delete 数据载荷.内置记忆;
   return {
     版本: DATA_VERSION,
     楼层: anchorFloor,
     处理到楼层: processedFloor,
-    ...快照载荷(data),
+    ...数据载荷,
   };
 }
 
@@ -242,6 +262,8 @@ export function writeStateSnapshot(data: 导演账本, anchorFloor: number, proc
     console.error(`[剧情导演] 写入楼层快照失败(楼层 #${anchorFloor}):`, error);
     return false;
   }
+  const 原楼层串 = meta.快照楼层.join(',');
+  const 原清空层 = meta.清空层;
   meta.快照楼层 = meta.快照楼层.filter(floor => floor !== anchorFloor);
   meta.快照楼层.push(anchorFloor);
   meta.快照楼层.sort((a, b) => a - b);
@@ -255,12 +277,23 @@ export function writeStateSnapshot(data: 导演账本, anchorFloor: number, proc
     }
   }
   if (consumeClearLayer) meta.清空层 = 0;
-  // 2026-11-13 批次H-1: 索引登记失败 = 这次快照**白写**（下次 loadData 找不到它）→ 必须如实返回 false
-  if (!saveMeta(meta)) {
-    console.error(`[剧情导演] 快照已写进楼层 #${anchorFloor}, 但索引没登记成功 —— 下次读回会跳过它`);
-    return false;
+
+  // P8r：合并 meta 与聊天级内置记忆为单次 chat 变量写入；且在两者都未变化时（如原锚点手改伏笔）跳过多余写盘
+  const meta有变化 = meta.快照楼层.join(',') !== 原楼层串 || meta.清空层 !== 原清空层;
+  const 待存记忆 = Array.isArray(data.内置记忆) && data.内置记忆.length > 0
+    ? 合并内置记忆(data.内置记忆, [], anchorFloor, meta.清空层)
+    : [];
+  const 现有聊天记忆 = 读聊天内置记忆();
+  const 记忆有变化 = !内置记忆等价(待存记忆, 现有聊天记忆);
+
+  if (meta有变化 || 记忆有变化) {
+    // 2026-11-13 批次H-1: 索引登记失败 = 这次快照**白写**（下次 loadData 找不到它）→ 必须如实返回 false
+    if (!saveMeta(meta, 记忆有变化 ? { 同步内置记忆: 待存记忆 } : undefined)) {
+      console.error(`[剧情导演] 快照已写进楼层 #${anchorFloor}, 但索引或内置记忆没登记成功 —— 下次读回会跳过它`);
+      return false;
+    }
   }
-  console.info(`[剧情导演] 快照写入楼层 #${anchorFloor} (章回=${payload.章回 ? payload.章回.章号 : '无'}, 伏笔=${payload.伏笔.length}, 冲突=${payload.冲突.length}, 弧线=${payload.弧线.length}, 保留${meta.快照楼层.length}/${limit}份)`);
+  console.info(`[剧情导演] 快照写入楼层 #${anchorFloor} (章回=${payload.章回 ? payload.章回.章号 : '无'}, 伏笔=${payload.伏笔.length}, 冲突=${payload.冲突.length}, 弧线=${payload.弧线.length}, 记忆=${待存记忆.length}条单份, 保留${meta.快照楼层.length}/${limit}份)`);
   return true;
 }
 
@@ -371,10 +404,13 @@ export function clearAllData(): number {
   } catch {
     // 保持 0
   }
-  // 2026-11-13 H-1: 清空后 meta 写不回去 = 旧登记残留，下次装载会去找已经不存在的楼层
-  if (!saveMeta(fresh)) console.error('[剧情导演] 清空账本后 meta 没写回去 —— 旧楼层登记还留着');
-  // P8l: 清空账本时一并清掉当前聊天的玩家纸条与暂缓催戏计数，避免旧局暂缓残留在新局生效
-  写玩家纸条(空玩家纸条());
+  // 2026-11-13 H-1: 清空后 meta 写不回去 = 旧楼层登记还留着；同步清空聊天级单份内置记忆
+  if (!saveMeta(fresh, { 同步内置记忆: [] })) console.error('[剧情导演] 清空账本后 meta 没写回去 —— 旧楼层登记还留着');
+  // P8l: 清空账本时一并清掉当前聊天的玩家纸条与暂缓催戏计数，避免旧局暂缓残留在新局生效（本来为空时不重复写盘）
+  const 原纸条 = 读玩家纸条();
+  if (原纸条.内容 || 原纸条.剩余轮数 > 0 || 原纸条.暂缓轮数 > 0) {
+    写玩家纸条(空玩家纸条());
+  }
   // P8p: 清空账本时一并清掉后台待合并内置记忆缓冲，避免旧局异步结果串入新局
   清空待合并内置记忆();
   return fresh.清空层;

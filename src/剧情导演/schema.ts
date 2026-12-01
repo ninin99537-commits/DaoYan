@@ -99,6 +99,22 @@ export const MemoryApiConfigSchema = z
   .prefault({});
 export type MemoryApiConfig = z.infer<typeof MemoryApiConfigSchema>;
 
+/** 导演内置记忆可选向量召回接口（P8r：OpenAI /embeddings 兼容；未启用或留空时自动走纯本地角色+BM25，零额外开销） */
+export const EmbeddingApiConfigSchema = z
+  .object({
+    启用: z.boolean().default(false),
+    地址: z.string().default(''),
+    密钥: z.string().default(''),
+    模型: z.string().default(''),
+    模型列表: z.array(z.string()).default([]),
+    超时毫秒: z.coerce
+      .number()
+      .default(5000)
+      .transform(value => Math.max(1000, Math.min(30000, Math.round(value)))),
+  })
+  .prefault({});
+export type EmbeddingApiConfig = z.infer<typeof EmbeddingApiConfigSchema>;
+
 /**
  * 故事类型(2026-11-12, 取自《救猫咪》的十类型)。
  *
@@ -162,6 +178,8 @@ export const SettingsSchema = z
     接口预设: z.record(z.string(), ApiConfigSchema).default({}),
     /** 导演内置记忆专用接口（P8p：未开独立配置时自动继承主导演接口；可单独配便宜快模型，只给导演看） */
     记忆接口: MemoryApiConfigSchema,
+    /** 导演内置记忆可选向量召回接口（P8r：配了则与本地 BM25 做 RRF 混合召回，未配或超时秒退纯本地 BM25） */
+    向量接口: EmbeddingApiConfigSchema,
     导演: z
       .object({
         自动接管: z.boolean().default(true),
@@ -1730,6 +1748,8 @@ export interface 记忆审计 {
   失败原因: string;
   /** 本轮实际生效的记忆来源（P8p 诊断用） */
   来源?: 'ACU' | '内置记忆' | '无';
+  /** 本轮内置记忆的目录召回模式（P8r 诊断用） */
+  召回模式?: '全量' | '本地BM25' | '向量混合';
   /** 第二轮方案 2.3: 主 AI 最近一次召回的 AM(记忆插件 qrf_plot); 面板诊断用 */
   主AI召回?: string[];
   /** 时间戳 */

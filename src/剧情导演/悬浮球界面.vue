@@ -1565,7 +1565,7 @@
             </p>
             <template v-if="设置.导演.记忆来源 === '自动' || 设置.导演.记忆来源 === '内置记忆'">
               <label class="dj-field inline">出窗压缩批大小（每 N 条出窗回复压 1 条）<input v-model.number="设置.导演.记忆压缩批大小" type="number" min="1" max="6" /></label>
-              <p class="dj-hint">最新几层由导演直读原文；旧楼层滚出直读窗口并攒够 N 条后，后台异步压缩成 ~150 字编剧事实卡，不增加等待时间。</p>
+              <p class="dj-hint">最新几层由导演直读原文；旧楼层滚出直读窗口并攒够 N 条后，后台异步压成 ~200~380 字编剧事实卡（单层 1,500 字以上建议设 1，记忆本体全量保留、按需调档）。</p>
               <label class="dj-check"><input type="checkbox" v-model="设置.记忆接口.独立配置" :aria-checked="!!设置.记忆接口.独立配置" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>为内置记忆单独配置模型 / 接口（推荐配便宜快模型）</label>
               <template v-if="设置.记忆接口.独立配置">
                 <label class="dj-field">记忆接口地址<input v-model="设置.记忆接口.地址" class="dj-input" placeholder="留空自动沿用主导演接口地址" /></label>
@@ -1611,6 +1611,57 @@
                 <p v-if="!记忆接口诊断.可用" class="dj-err-line"><span>{{ 记忆接口诊断.提示 }}</span></p>
                 <p v-if="记忆测试结果" :class="记忆测试结果.可用 ? 'dj-ok-line' : 'dj-err-line'">
                   <span>[{{ 记忆测试结果.类别 }}] {{ 记忆测试结果.提示 }}</span>
+                </p>
+              </template>
+              <label class="dj-check"><input type="checkbox" v-model="设置.向量接口.启用" :aria-checked="!!设置.向量接口.启用" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>启用向量混合召回（可选，超 250 条时与本地 BM25 融合）</label>
+              <p class="dj-hint">不启用时自动走零开销纯本地「角色精确匹配 + 中文 BM25」动态召回；启用后向量独立缓存于浏览器 IndexedDB，绝不增大聊天文件，超时或故障自动秒退本地。</p>
+              <template v-if="设置.向量接口.启用">
+                <p v-if="向量状态.连续失败 > 0" class="dj-err-line">
+                  <span>
+                    向量接口已连续失败 {{ 向量状态.连续失败 }} 次{{ 向量状态.冷却中 ? `（冷却中，剩余 ${向量状态.冷却剩余秒}s，当前自动走本地 BM25）` : '' }}：{{ 向量状态.最后错误 || '请检查向量接口配置' }}
+                  </span>
+                  <button class="dj-btn dj-mini" @click="重置向量熔断">重置重试</button>
+                </p>
+                <label class="dj-field">向量接口地址<input v-model="设置.向量接口.地址" class="dj-input" placeholder="OpenAI /embeddings 兼容地址，如 https://api.siliconflow.cn/v1" /></label>
+                <label class="dj-field">向量接口密钥<input v-model="设置.向量接口.密钥" class="dj-input" type="password" placeholder="sk-..." /></label>
+                <div class="dj-ctl-field">
+                  <span class="dj-ctl-lab">向量模型</span>
+                  <div class="dj-ctl-dd">
+                    <button
+                      class="dj-select dj-ctl-dd-btn"
+                      aria-haspopup="listbox"
+                      :aria-expanded="打开的下拉 === '向量模型'"
+                      @click="切下拉('向量模型')"
+                      @keydown.esc="打开的下拉 = ''"
+                    >
+                      <span class="dj-ctl-val">{{ 设置.向量接口.模型 || '（请选择或手填 Embedding 模型）' }}</span><span class="dj-ctl-caret" aria-hidden="true"></span>
+                    </button>
+                    <ul v-if="打开的下拉 === '向量模型'" class="dj-ctl-list" role="listbox" aria-label="向量模型列表">
+                      <li
+                        v-for="m in 设置.向量接口.模型列表"
+                        :key="m"
+                        role="option"
+                        tabindex="0"
+                        :aria-selected="m === 设置.向量接口.模型"
+                        @click="选下拉(() => (设置.向量接口.模型 = m))"
+                        @keydown.enter.prevent="选下拉(() => (设置.向量接口.模型 = m))"
+                        @keydown.space.prevent="选下拉(() => (设置.向量接口.模型 = m))"
+                        @keydown.down.prevent="移到相邻项($event, 1)"
+                        @keydown.up.prevent="移到相邻项($event, -1)"
+                      >{{ m }}</li>
+                      <li v-if="!(设置.向量接口.模型列表 || []).length" class="dj-muted">还没有模型列表：点「获取向量模型」</li>
+                    </ul>
+                  </div>
+                  <input v-model="设置.向量接口.模型" class="dj-input" placeholder="如 BAAI/bge-m3 或 text-embedding-3-small" />
+                </div>
+                <div class="dj-inline">
+                  <button class="dj-btn" :disabled="向量拉取中" @click="拉取向量模型">{{ 向量拉取中 ? '拉取中…' : '获取向量模型' }}</button>
+                  <button class="dj-btn" :disabled="向量测试中" @click="点击测试向量连接">{{ 向量测试中 ? '测试中…' : '测试向量接口' }}</button>
+                  <button class="dj-btn" @click="点击清空向量缓存">清空本地缓存（{{ 向量缓存数 }}条）</button>
+                  <label class="dj-field inline">超时(ms)<input v-model.number="设置.向量接口.超时毫秒" type="number" min="1000" max="30000" step="500" /></label>
+                </div>
+                <p v-if="向量测试结果" :class="向量测试结果.可用 ? 'dj-ok-line' : 'dj-err-line'">
+                  <span>{{ 向量测试结果.提示 }}</span>
                 </p>
               </template>
             </template>
@@ -1673,7 +1724,7 @@ import {
 import { 档位标准, 类型标准, 取命运规则, 跳过本幕 as 跳过本幕规则 } from './引擎规则';
 import { 伏笔时间轴 } from './取料';
 import { 取到期伏笔 } from './证据链';
-import { fetchModelList, 诊断接口配置, 测试连接, 直连是否已降级, 重置直连降级, type 测试连接结果 } from './api';
+import { fetchModelList, 诊断接口配置, 测试连接, 测试向量连接, 直连是否已降级, 重置直连降级, type 测试连接结果 } from './api';
 import { 计算判据, 终值日志行 } from './指标';
 import { 章回受管, 章回键, 伏笔受管, 伏笔键, 裂缝受管, 裂缝键, 暗钟受管, 暗钟键, 错位受管, 错位键, 因果债受管, 因果债键, 诱惑受管, 诱惑键, 两难受管, 两难键, 试探受管, 试探键, 切换揭开, 折叠中, 折叠文案, 揭开提示 } from './防剧透';
 import { 落定剧终, 解除剧终, 请求收官 } from './快照';
@@ -1692,6 +1743,7 @@ import { 使用面板机制 } from '../共用/面板机制';
 import { 解析名单 } from '../共用/世界书排除';
 import { 伏笔状态列表, 冲突阶段列表, 弧线阶段列表, 偏离度列表, 记忆来源列表, 节拍列表, 类型列表, 裂缝阶段列表, 两难状态列表, 倒计时状态列表, 错位状态列表, 因果债状态列表, 暴露阶段列表, 诱惑状态列表, 局势退路状态列表, type 伏笔状态, type 冲突阶段, type 死亡抉择, type 判据, type 伏笔, type 证据引用, type 章义务, type 裂缝阶段, type 两难状态, type 倒计时状态, type 错位状态, type 因果债状态, type 暴露阶段, type 诱惑状态, type 局势退路状态 } from './schema';
 import { 解析记忆接口配置, 读记忆运行状态, 重置记忆失败状态, type 记忆运行状态 } from './导演记忆';
+import { 读向量运行状态, 重置向量失败状态, 读向量缓存条数, 清空向量缓存, type 向量运行状态 } from './记忆向量';
 import { 判定达成 } from './章契约';
 import { 导出账本备份文本, 解析账本备份文本 } from './数据备份';
 import { klona } from 'klona';
@@ -2349,6 +2401,33 @@ function 重置记忆熔断() {
   重置记忆失败状态();
   记忆状态版本号.value += 1;
 }
+const 向量拉取中 = ref(false);
+const 向量测试中 = ref(false);
+const 向量测试结果 = ref<{ 可用: boolean; 维度?: number; 提示: string } | null>(null);
+const 向量缓存数 = ref(0);
+const 向量状态版本号 = ref(0);
+const 向量状态 = computed<向量运行状态>(() => {
+  void 向量状态版本号.value;
+  void 账本.value.锚点楼层;
+  void 账本.value.内置记忆?.length;
+  return 读向量运行状态();
+});
+function 刷新向量缓存数() {
+  void 读向量缓存条数().then(n => {
+    向量缓存数.value = n;
+  });
+}
+function 重置向量熔断() {
+  重置向量失败状态();
+  向量状态版本号.value += 1;
+}
+watch(
+  () => [设置.value.向量接口.启用, 账本.value.内置记忆?.length],
+  ([启用]) => {
+    if (启用) 刷新向量缓存数();
+  },
+  { immediate: true },
+);
 const 指标 = computed(() => 计算判据(账本.value));
 const 章起伏 = computed(() => 账本.value.指标?.本章累计?.起伏次数 ?? 0);
 /**
@@ -2690,6 +2769,43 @@ async function 点击测试记忆连接() {
   } finally {
     记忆测试中.value = false;
   }
+}
+async function 拉取向量模型() {
+  向量拉取中.value = true;
+  try {
+    立即保存设置(设置.value);
+    const list = await fetchModelList({ 地址: 设置.value.向量接口.地址, 密钥: 设置.value.向量接口.密钥, 直连: true });
+    设置.value.向量接口.模型列表 = list;
+    if (!设置.value.向量接口.模型 && list.length > 0) {
+      const 优先 = list.find(m => /embed|bge|e5|gte|m3e/i.test(m)) ?? list[0];
+      设置.value.向量接口.模型 = 优先;
+    }
+  } catch (error) {
+    console.warn('[剧情导演·记忆向量] 获取向量模型列表失败:', error);
+    toastError(`拉取向量模型失败：${error instanceof Error ? error.message : String(error)}（也可以直接手填模型名）`, '剧情导演');
+  } finally {
+    向量拉取中.value = false;
+  }
+}
+async function 点击测试向量连接() {
+  向量测试中.value = true;
+  try {
+    立即保存设置(设置.value);
+    向量测试结果.value = await 测试向量连接(设置.value.向量接口);
+    if (向量测试结果.value.可用) {
+      重置向量熔断();
+      刷新向量缓存数();
+    }
+  } catch (error) {
+    向量测试结果.value = { 可用: false, 提示: error instanceof Error ? error.message : String(error) };
+  } finally {
+    向量测试中.value = false;
+  }
+}
+async function 点击清空向量缓存() {
+  await 清空向量缓存();
+  向量缓存数.value = 0;
+  toastSuccess('已清空本地浏览器中的记忆向量缓存（不删任何记忆正文）', '剧情导演');
 }
 /** H 测试连接: 两步探测, 把配置缺失/接口真错/推理模型吃满预算分类报出 */
 async function 点击测试连接() {

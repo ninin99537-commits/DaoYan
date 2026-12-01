@@ -178,8 +178,7 @@ export const 账本字段表: 账本字段行[] = [
             ? { 涉及角色: x.涉及角色.map((r: any) => String(r ?? '').trim()).filter(Boolean) }
             : {}),
         }))
-        .filter((x: any) => x.编码 && (x.概览 || x.事实卡))
-        .slice(-250);
+        .filter((x: any) => x.编码 && (x.概览 || x.事实卡));
       return 列.length > 0 ? 列 : undefined;
     },
     // P8p：不作为原始 JSON 塞进【剧情账本】——改由两级记忆通道（索引 + 按 DM 调档事实卡）进入【记忆证据】，零重复注入
@@ -797,6 +796,9 @@ function 规范化记忆审计(raw: any): 记忆审计 | null {
     纪要字数: Number(raw.纪要字数) || 0,
     失败原因: String(raw.失败原因 ?? ''),
     ...(raw.来源 === 'ACU' || raw.来源 === '内置记忆' || raw.来源 === '无' ? { 来源: raw.来源 } : {}),
+    ...(raw.召回模式 === '全量' || raw.召回模式 === '本地BM25' || raw.召回模式 === '向量混合'
+      ? { 召回模式: raw.召回模式 }
+      : {}),
     时间: Number(raw.时间) || 0,
     ...(Array.isArray(raw.主AI召回) ? { 主AI召回: 数组(raw.主AI召回) } : {}),
   };

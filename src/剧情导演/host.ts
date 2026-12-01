@@ -40,7 +40,7 @@ type GenerationAfterListener = (type: unknown, options: any, dryRun: unknown) =>
 interface HostEvents {
   onMessageReceived(listener: (messageId: number) => void): EventOnReturn;
   onMessageDeleted(listener: () => void): EventOnReturn;
-  onMessageSwiped(listener: () => void): EventOnReturn;
+  onMessageSwiped(listener: (messageId?: number) => void): EventOnReturn;
   onChatChanged(listener: (chatId: string) => void): EventOnReturn;
   /**
    * 生成前触发。**这是真正的"可等待拦截点"** —— 已实测(2026-10-28, SillyTavern release):
