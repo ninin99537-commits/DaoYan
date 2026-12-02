@@ -10,6 +10,7 @@
 import type { 导演账本, Settings } from './schema';
 import type { HostPreSend } from './host';
 import { chatCompletion } from './api';
+import { 精选有效势位 } from './prompts';
 
 export interface 事前校准准入参数 {
   settings: Settings;
@@ -53,7 +54,7 @@ export function build事前校准消息(
   用户输入: string,
 ): { role: 'system' | 'user'; content: string }[] {
   const 题材 = String(账本.书纲?.题材基调 ?? '').trim();
-  const 有效势位 = (账本.势位与威望 ?? []).filter(x => x.状态 === '生效' || x.状态 === '动摇');
+  const 有效势位 = 精选有效势位(账本.势位与威望, 4);
   const 势位文本 = 有效势位
     .map(x => `- ${x.名}（${x.层级 || '势位'}｜${x.状态}｜威慑：${x.威慑对象 || '低层级势力'}${x.新层级敞口 ? `｜新敞口：${x.新层级敞口}` : ''}）`)
     .join('\n');
@@ -88,7 +89,8 @@ export function 解析事前校准输出(原文: string): string {
   const 净 = String(原文 ?? '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/```[\s\S]*?```/g, '')
-    .replace(/^【本轮即时校准】[:：]?\s*/, '')
+    .trim()
+    .replace(/^(?:(?:【(?:本轮即时校准|即时校准|事前校准|校准|微调)】\s*[:：]?|(?:本轮即时校准|即时校准|事前校准|本轮校准|校准指令|校准|微调)\s*[:：])\s*)+/, '')
     .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();

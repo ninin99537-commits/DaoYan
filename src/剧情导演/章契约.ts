@@ -616,6 +616,8 @@ interface 候选线 {
   目标引用: string;
   /** 排序用：越急越小（该收的先收） */
   急迫度: number;
+  /** 同急迫度时的优先依据（如建立场号，越大越新，避免字典序把旧条目排在新条目之前） */
+  新鲜度?: number;
   理由: string;
   /** 仅当没有更强候选（伏笔/冲突/两难/带张力的关键角色）时才作为兜底入选，避免用路人/掌柜凑满 3 条 */
   仅兜底?: boolean;
@@ -635,6 +637,7 @@ interface 候选线 {
 function 收集候选线(账本: 导演账本, 保护角色: string[]): 候选线[] {
   const 候选: 候选线[] = [];
   const 受保护 = new Set((保护角色 ?? []).map(x => String(x ?? '').trim()).filter(Boolean));
+  const 当前场 = Number(账本.已分析轮数) || 0;
 
   // ---- 伏笔：未结束的 ----
   const 伏笔急迫: Record<string, number> = { 待兑现: 0, 发酵: 1, 潜伏: 2, 埋下: 3 };
@@ -679,7 +682,6 @@ function 收集候选线(账本: 导演账本, 保护角色: string[]): 候选�
     if (受保护.has(id)) continue; // 保护名单：不得被写成死亡/离场
     const 状态 = String((条 as any).状态 ?? '');
     if (['离开', '失踪', '死亡'].includes(状态)) continue; // 已经终结了
-    const 当前场 = Number(账本.已分析轮数) || 0;
     const 有弧线 = 弧线角色.has(id);
     const 有未竟 = ((条 as any).未竟计划 ?? []).length > 0;
     const 矛盾们 = ((条 as any).当前关系 ?? []).filter((r: any) => String(r?.未解矛盾 ?? '').trim().length > 0);
@@ -719,18 +721,35 @@ function 收集候选线(账本: 导演账本, 保护角色: string[]): 候选�
   }
 
   // ---- 两难：已摊牌的两难困境优先排进本章义务，避免无限期拖着不选 ----
-  for (const 条 of 账本.两难困境 ?? []) {
-    const 名 = String(条?.名 ?? '').trim();
-    if (!名 || 条.状态 !== '摊牌') continue;
+  // P8w：按建立场从新到旧排序，只让最新一条未过时的「摊牌」两难拿最高急迫度(0)，
+  // 防止多条旧摊牌按字典序抢占新摊牌位置或占满整章 3 个义务槽位；超 14 场的陈年旧两难降为仅兜底。
+  const 摊牌两难 = (账本.两难困境 ?? [])
+    .filter(条 => String(条?.名 ?? '').trim() && 条.状态 === '摊牌')
+    .sort((a, b) => {
+      const 场差 = (Number((b as any).建立场) || 0) - (Number((a as any).建立场) || 0);
+      if (场差 !== 0) return 场差;
+      return String(a?.名 ?? '').localeCompare(String(b?.名 ?? ''));
+    });
+  摊牌两难.forEach((条, idx) => {
+    const 名 = String(条.名).trim();
+    const 建场 = Number((条 as any).建立场) || 0;
+    const 过时 = 当前场 > 0 && 建场 > 0 && 当前场 - 建场 > 14;
     候选.push({
       维度: '两难',
       目标引用: `两难:${名}`,
-      急迫度: 0,
+      急迫度: !过时 && idx === 0 ? 0 : 5,
+      新鲜度: 建场,
+      仅兜底: 过时,
       理由: `两难「${名}」已摊牌，需本章逼出抉择`,
     });
-  }
+  });
 
-  return 候选.sort((a, b) => a.急迫度 - b.急迫度 || a.目标引用.localeCompare(b.目标引用));
+  return 候选.sort(
+    (a, b) =>
+      a.急迫度 - b.急迫度 ||
+      (b.新鲜度 ?? 0) - (a.新鲜度 ?? 0) ||
+      a.目标引用.localeCompare(b.目标引用),
+  );
 }
 
 /**
