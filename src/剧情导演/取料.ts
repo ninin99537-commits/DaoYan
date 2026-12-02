@@ -146,7 +146,7 @@ function 取最近用户输入(host: Pick<Host, 'chat'>, replyMessageId: number,
 export * from './提醒';
 export * from './选证入口';
 export * from './记忆读取';
-import { 结构提醒与冷却 } from './提醒';
+import { 结构提醒与冷却, 提醒默认上限 } from './提醒';
 import { 读取记忆 } from './记忆读取';
 
 // ---------------------------------------------------------------------------
@@ -255,6 +255,7 @@ export async function 采集本轮输入(
           低: 设置.导演.连续低阈值,
         },
         设置.导演.强度档位,
+        提醒默认上限,
       );
 
   const messages = buildDirectorMessages({

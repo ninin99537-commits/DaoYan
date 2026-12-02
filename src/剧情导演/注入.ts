@@ -274,8 +274,18 @@ function 红线块(settings: Settings, 原因: string): string {
  * 幂等地把已就绪的指令注入主AI(在 GENERATION_AFTER_COMMANDS 里调用)。
  * 只读内存里已算好的 账本.当前指令——**绝不在这里调用慢 API**。
  */
-export function sync本幕指令(data: 导演账本 | null | undefined, settings: Settings, 暂停注入: boolean): void {
-  const content = 应注入的指令文本(data, settings, 暂停注入);
+export function sync本幕指令(
+  data: 导演账本 | null | undefined,
+  settings: Settings,
+  暂停注入: boolean,
+  /** P8v：仅对当前这一次生成生效的临时校准附注（不写入账本；下次不传自动清掉） */
+  临时校准?: string,
+): void {
+  const 基础 = 应注入的指令文本(data, settings, 暂停注入);
+  const 校 = String(临时校准 ?? '').trim();
+  const content = 基础 && 校 && 此刻台上(data, settings, 暂停注入).种类 === '下令'
+    ? `${基础}\n【本轮即时校准】${校}`
+    : 基础;
   const active = content.length > 0;
   if (content === lastContent) {
     // 幂等早退, 但**不能因为内容没变就跳过"重新注入"**:

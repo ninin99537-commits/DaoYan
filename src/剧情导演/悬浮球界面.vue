@@ -351,6 +351,15 @@
               <button class="dj-mini dj-mini-flat" @click="撤回玩家纸条">撤回</button>
             </p>
             <div class="dj-inline dj-note-calm-row">
+              <span class="dj-muted">快捷意图：</span>
+              <button
+                v-for="项 in 快捷纸条意图"
+                :key="项.标"
+                class="dj-mini dj-mini-flat"
+                @click="填快捷纸条(项.文)"
+              >{{ 项.标 }}</button>
+            </div>
+            <div class="dj-inline dj-note-calm-row">
               <span class="dj-muted">临时暂缓催戏（到期自动恢复）：</span>
               <button class="dj-mini dj-mini-flat" :class="{ 'is-on': 玩家纸条.暂缓轮数 === 2 }" @click="设暂缓催戏(2)">暂缓 2 轮</button>
               <button class="dj-mini dj-mini-flat" :class="{ 'is-on': 玩家纸条.暂缓轮数 === 3 }" @click="设暂缓催戏(3)">暂缓 3 轮</button>
@@ -385,6 +394,15 @@
               <p class="dj-empty">还没有书纲。{{ 书纲覆盖.请求重写 ? '已请求生成，下一轮推进时导演会写。' : `导演会在第 ${设置.导演.接管轮数} 轮推进时写（老聊天在下一轮推进时根据已有剧情反推）。` }}</p>
             </template>
             <template v-else>
+              <div class="dj-field">
+                <label>题材基调<span class="dj-muted">（锚定当前世界观与叙事基调，防跨题材串戏）</span></label>
+                <input
+                  class="dj-input"
+                  :value="书纲覆盖.题材基调 ?? 账本.书纲.题材基调 ?? ''"
+                  placeholder="例：现代都市悬疑·冷峻克制 / 赛博朋克 / 校园治愈日常 / 古风写实正剧"
+                  @change="改题材基调(($event.target as HTMLInputElement).value)"
+                />
+              </div>
               <div class="dj-field">
                 <label>核心问题</label>
                 <input class="dj-input" :value="书纲覆盖.核心问题 ?? 账本.书纲.核心问题" placeholder="这本书最终回答什么" @change="改核心问题(($event.target as HTMLInputElement).value)" />
@@ -1422,6 +1440,13 @@
             <p class="dj-hint dj-hint-warn">
               和「自动接管」不是一回事：关掉自动接管是<b>完全撒手</b>（不跑引擎、什么都不注）；平静模式是<b>还在记账，只是不发话</b>。
             </p>
+            <div class="dj-inline">
+              <label class="dj-check"><input type="checkbox" v-model="设置.导演.事前校准" :aria-checked="!!设置.导演.事前校准" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>事前轻量校准（发送前微调）</label>
+              <label v-if="设置.导演.事前校准" class="dj-field inline">超时ms<input v-model.number="设置.导演.事前校准超时毫秒" type="number" step="1000" /></label>
+            </div>
+            <p class="dj-hint">
+              默认关闭。开启后，每次发送消息前先用 ~1.5k token 极速对照你刚发的这一句（优先复用「内置记忆独立接口」快模型，无突变直接 PASS 放行；仅在亮底牌/转场/撞车时临时追加 1~2 句即时校准进 depth 0，不改账本、不碰输入框，与 ACU 兼容）。等待期间点击酒馆红色停止键可直接中止发送、不做任何操作；接口超时或报错则自动放行原指令。
+            </p>
 
             <div class="dj-ctl-field">
               <span class="dj-ctl-lab">提示条</span>
@@ -2447,7 +2472,7 @@ function 快捷填补压区间(模式: '最新' | '窗口前') {
   }
 }
 watch(
-  () => [打开.value, 账本.value.锚点楼层],
+  () => [panelOpen.value, 账本.value.锚点楼层],
   ([开]) => {
     if (开 && 补压结束层.value === 0 && !补压中.value) 快捷填补压区间('最新');
   },
@@ -3118,6 +3143,15 @@ watch(
     玩家纸条.value = 读玩家纸条();
   },
 );
+const 快捷纸条意图 = [
+  { 标: '推主线伏笔', 文: '近期优先推进主线核心伏笔与当前章回义务，减少无关支线。' },
+  { 标: '切B线/关系喘息', 文: '接下来 1~2 幕切到 B 线或重要角色关系喘息，不新开对抗。' },
+  { 标: '底层线翻篇升维', 文: '已被主角势位威慑或过时的低层级纠缠直接翻篇收档，把冲突升维到当前层级。' },
+  { 标: '严守当前卡基调', 文: '严格贴合本角色卡的世界观时代与叙事基调推进，不要强行发刀或串戏。' },
+] as const;
+function 填快捷纸条(文: string) {
+  纸条输入.value = 文;
+}
 function 提交玩家纸条() {
   const 文本 = 纸条输入.value.trim();
   if (!文本) {
@@ -3165,6 +3199,11 @@ function 存书纲覆盖(改: (覆盖: 书纲覆盖类型) => void) {
     书纲覆盖.value = 新;
     stateStore.reload();
   }
+}
+function 改题材基调(值: string) {
+  存书纲覆盖(覆盖 => {
+    覆盖.题材基调 = 值.trim() || undefined;
+  });
 }
 function 改核心问题(值: string) {
   存书纲覆盖(覆盖 => {

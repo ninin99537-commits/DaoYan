@@ -3,12 +3,13 @@ import { pinia } from './pinia';
 import { getSettings, 旧版残留键, 清掉旧版残留键, 迁移故事类型名 } from './settings';
 import { 清空导演条目 } from './世界书落点';
 import { captureConsole, useDeathStore, useDebugStore, useStateStore, 读离线状态 } from './state';
-import { 熔断可放行, 熔断冷却毫秒, 裁剪聊天内置记忆 } from './运行状态';
+import { 熔断可放行, 熔断冷却毫秒, 裁剪聊天内置记忆, 读玩家纸条 } from './运行状态';
 import { updateDirector } from './update';
 import { 中止内置记忆压缩, 重置记忆失败状态 } from './导演记忆';
 import { 重置向量失败状态 } from './记忆向量';
-import { remove本幕指令, renew本幕指令, sync编剧备忘, sync本幕指令 } from './注入';
-import { toastWarning, 设提示档位 } from './toast';
+import { remove本幕指令, renew本幕指令, sync编剧备忘, sync本幕指令, 应注入的指令文本 } from './注入';
+import { 执行事前校准 } from './事前校准';
+import { toastInfo, toastWarning, 设提示档位 } from './toast';
 /** 2026-11-13 A 案: "疑似旧条目"只提示一次 —— 每次启动都弹等于噪音 */
 let 已提示过疑似旧条目 = false;
 import { useHost } from './host';
@@ -21,7 +22,7 @@ import './悬浮球界面';
  * 为什么要有: "发一条消息被调用多次"这类问题, 第一件事是确认**酒馆里跑的是哪一版**。
  * 控制台第一行的 `载入构建 xxx` 就是答案; 如果它和 dist 目录里的不一样, 说明导入的是旧文件。
  */
-export const 构建标记 = 'daoyan-2026-12-02-8a6bfc89-P8s(全张力项引擎瘦身+出窗证据自动回填DM+并发区间补压+书纲优化)';
+export const 构建标记 = 'daoyan-2026-12-03-77a461dc-P8v(事前轻量校准开关+ACU兼容中止闸+点停止直退+边界加固)';
 
 setActivePinia(pinia);
 captureConsole();
@@ -209,11 +210,18 @@ $(() => {
     }
   });
   // -------------------------------------------------------------------------
-  // 生成前: **只做幂等重注**, 绝不在这里 await 慢 API。
-  // 慢的编排只在 MESSAGE_RECEIVED 之后(updateDirector)进行, 下一轮生效。
+  // 生成前: 默认只做同步幂等重注；仅当用户显式开启「事前校准」时才在 ACU 之后跑 1.5k token 极轻量微调。
+  // 等待期间点酒馆红停止键可通过中止闸直接取消本次发送，不发给主 AI、不留任何副作用。
   // -------------------------------------------------------------------------
-  const 生成前处理 = async () => {
+  const disposeAbortGate = useHost().preSend?.installAbortGate?.() ?? (() => {});
+  $(window).on('pagehide', () => {
+    disposeAbortGate();
+  });
+  const 生成前处理 = async (type?: unknown, options?: any, dryRun?: unknown) => {
     try {
+      // 跳过 dryRun / quiet 后台生成，避免酒馆算 token 或彼方/烟火/ACU 后台请求误覆盖刚刚写入的【本轮即时校准】
+      const t = String(type ?? '').trim().toLowerCase();
+      if (dryRun || t === 'quiet' || options?.quiet_prompt) return;
       const settings = getSettings();
       if (!settings.启用导演) {
         remove本幕指令();
@@ -239,14 +247,39 @@ $(() => {
         楼层待重载 = false;
         store.reload();
       }
-      sync本幕指令(store.data, settings, 暂停注入());
+      const 暂停 = 暂停注入();
+      sync本幕指令(store.data, settings, 暂停);
+
+      if (settings.导演.事前校准) {
+        const 有效平静 = !!settings.导演.平静模式 || 读玩家纸条().暂缓轮数 > 0;
+        const 基础指令 = 应注入的指令文本(store.data, settings, 暂停);
+        const 校准 = await 执行事前校准({
+          账本: store.data,
+          settings,
+          基础指令,
+          有效平静,
+          暂停注入: 暂停,
+          type,
+          options,
+          dryRun,
+          preSend: useHost().preSend,
+        });
+        if (校准.状态 === '用户中止') {
+          toastInfo('已中止本次发送（事前校准已取消）', '剧情导演');
+          return;
+        }
+        if (校准.状态 === '已校准' && 校准.校准文本) {
+          sync本幕指令(store.data, settings, 暂停, 校准.校准文本);
+        }
+      }
     } catch (error) {
       // 这里是宿主 await 的回调: 抛出去会变成 "Error in event listener"(被吞), 但生成会继续。
       // 仍然兜住, 保证"绝不因为导演出错而挡住玩家"。
       console.error('[剧情导演] 生成前处理失败(本次生成照常放行):', error);
     }
   };
-  useHost().events.onGenerationAfterCommands(生成前处理);
+  const 绑定生成前 = useHost().events.onGenerationAfterCommandsLast ?? useHost().events.onGenerationAfterCommands;
+  绑定生成前(生成前处理);
   // 脚本可能在聊天尚未加载完时启动: 延迟补读一次账本
   setTimeout(() => {
     try {

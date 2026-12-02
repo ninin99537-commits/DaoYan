@@ -54,6 +54,24 @@ interface HostEvents {
    * 因此本插件只在这里做**同步的幂等重注**, 不等任何慢 API。
    */
   onGenerationAfterCommands(listener: GenerationAfterListener): EventOnReturn;
+  /** 注册在 GENERATION_AFTER_COMMANDS 末尾（排在 ACU 之后，便于感知 ACU 是否已被用户中止） */
+  onGenerationAfterCommandsLast?(listener: GenerationAfterListener): EventOnReturn;
+  /** 监听酒馆停止生成事件 */
+  onGenerationStopped?(listener: () => void): EventOnReturn;
+}
+
+/** P8v 事前校准专用宿主能力：只读输入 + 原生停止按钮 + ACU 兼容的中止闸（绝不改输入框、绝不污染 chat） */
+interface HostPreSend {
+  /** 只读获取本轮玩家输入文本（优先 options.prompt → #send_textarea → 末楼用户消息） */
+  readPendingUserInput(options?: any): string;
+  /** 安装 GENERATION_AFTER_COMMANDS 外层中止闸与 #mes_stop 捕获监听；返回卸载函数 */
+  installAbortGate(): () => void;
+  /** 标记当前发送由用户主动中止，触发外层 emit 抛 AbortError 退出发送 */
+  markSendAborted(options?: any): void;
+  /** 检测本次发送周期内（例如在 ACU 拦截阶段）用户是否已点过酒馆停止键 */
+  wasStoppedDuringCurrentSend(): boolean;
+  /** 等待期间显示酒馆原生红色停止按钮，点下立即触发 onStop；返回恢复函数 */
+  beginStopButtonUi(onStop: () => void): () => void;
 }
 
 /** 当前用户人设(persona): 主角设定 */
@@ -120,6 +138,225 @@ interface Host {
   ejs: HostEjs;
   acu: HostAcu;
   inject: HostInject;
+  preSend?: HostPreSend;
+}
+
+const ABORT_GATE_TAG = Symbol.for('daoyan.preSendAbortGate');
+
+function getHostWindowSafe(): Window {
+  try {
+    if (window.parent && window.parent !== window && window.parent.document) return window.parent;
+  } catch {
+    // 跨域回退当前 window
+  }
+  return window;
+}
+
+function createHostPreSend(): HostPreSend {
+  let stoppedDuringCurrentEmit = false;
+  let activeStopHandler: (() => void) | null = null;
+  let abortCurrentEmitFallback = false;
+  const abortedParams = new WeakSet<object>();
+
+  const getEventSource = (): any => {
+    try {
+      const hostWin = getHostWindowSafe() as any;
+      return hostWin?.SillyTavern?.getContext?.()?.eventSource ?? (SillyTavern as any)?.getContext?.()?.eventSource ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const getGacEventType = (): string => {
+    try {
+      const hostWin = getHostWindowSafe() as any;
+      return hostWin?.SillyTavern?.getContext?.()?.eventTypes?.GENERATION_AFTER_COMMANDS
+        ?? (SillyTavern as any)?.getContext?.()?.eventTypes?.GENERATION_AFTER_COMMANDS
+        ?? 'GENERATION_AFTER_COMMANDS';
+    } catch {
+      return 'GENERATION_AFTER_COMMANDS';
+    }
+  };
+
+  return {
+    readPendingUserInput(options?: any): string {
+      try {
+        if (typeof options?.prompt === 'string' && options.prompt.trim()) {
+          return options.prompt.trim();
+        }
+        const doc = getHostWindowSafe().document;
+        const ta = doc?.getElementById('send_textarea') as HTMLTextAreaElement | null;
+        if (ta && typeof ta.value === 'string' && ta.value.trim()) {
+          return ta.value.trim();
+        }
+        const hostWin = getHostWindowSafe() as any;
+        const chat = hostWin?.SillyTavern?.getContext?.()?.chat ?? (SillyTavern as any)?.getContext?.()?.chat;
+        if (Array.isArray(chat) && chat.length > 0) {
+          const last = chat[chat.length - 1];
+          if (last?.is_user && typeof last.mes === 'string' && last.mes.trim()) {
+            return last.mes.trim();
+          }
+        }
+      } catch {
+        // 忽略
+      }
+      return '';
+    },
+    installAbortGate(): () => void {
+      const doc = getHostWindowSafe().document;
+      const triggerStop = (event?: Event) => {
+        stoppedDuringCurrentEmit = true;
+        if (activeStopHandler) {
+          if (event) {
+            try {
+              event.preventDefault();
+              event.stopPropagation();
+            } catch {
+              // 忽略
+            }
+          }
+          const fn = activeStopHandler;
+          activeStopHandler = null;
+          fn();
+        }
+      };
+      const onCaptureClick = (event: Event) => {
+        const target = event.target as Element | null;
+        if (!target?.closest?.('#mes_stop')) return;
+        triggerStop(event);
+      };
+      try {
+        doc?.addEventListener('click', onCaptureClick, true);
+      } catch {
+        // 忽略
+      }
+      let stopEventHandle: EventOnReturn | null = null;
+      try {
+        stopEventHandle = eventOn(tavern_events.GENERATION_STOPPED, () => triggerStop());
+      } catch {
+        // 忽略
+      }
+
+      const source = getEventSource();
+      const gacType = getGacEventType();
+      let unwrapped = false;
+      let originalEmit: any = null;
+      let wrappedEmit: any = null;
+      const isUserForegroundSend = (args: any[]): boolean => {
+        const type = String(args[0] ?? '').trim().toLowerCase();
+        const params = args[1];
+        const dryRun = args[2];
+        if (dryRun) return false;
+        if (type === 'quiet' || type === 'impersonate' || type === 'continue') return false;
+        if (params?.quiet_prompt || params?.automatic_trigger) return false;
+        return true;
+      };
+      const onBeforeEmit = () => {
+        stoppedDuringCurrentEmit = false;
+        abortCurrentEmitFallback = false;
+      };
+      const onCheckAbort = (params: any): boolean => {
+        const shouldAbort = (params && typeof params === 'object' && abortedParams.has(params)) || abortCurrentEmitFallback;
+        if (params && typeof params === 'object') abortedParams.delete(params);
+        abortCurrentEmitFallback = false;
+        return shouldAbort;
+      };
+      if (source && typeof source.emit === 'function') {
+        // 允许叠加在 ACU 的 emit 包装之外，但同一个 source 上不重复套娃（热重载复用槽位）
+        const existing = (source as any)[ABORT_GATE_TAG];
+        if (existing && typeof existing.setHooks === 'function') {
+          existing.setHooks(onBeforeEmit, onCheckAbort);
+        } else {
+          let beforeHook = onBeforeEmit;
+          let checkHook = onCheckAbort;
+          originalEmit = source.emit;
+          wrappedEmit = function (this: unknown, event: string, ...args: any[]) {
+            if (event !== gacType || !isUserForegroundSend(args)) return originalEmit.call(this, event, ...args);
+            const params = args[1];
+            beforeHook();
+            return (async () => {
+              const result = await originalEmit.call(this, event, ...args);
+              if (checkHook(params)) {
+                const err = new Error('用户已中止事前校准，本次发送已取消。');
+                err.name = 'AbortError';
+                throw err;
+              }
+              return result;
+            })();
+          };
+          source.emit = wrappedEmit;
+          (source as any)[ABORT_GATE_TAG] = {
+            setHooks(nextBefore: () => void, nextCheck: (params: any) => boolean) {
+              beforeHook = nextBefore;
+              checkHook = nextCheck;
+            },
+          };
+        }
+      }
+
+      return () => {
+        if (unwrapped) return;
+        unwrapped = true;
+        activeStopHandler = null;
+        try {
+          doc?.removeEventListener('click', onCaptureClick, true);
+        } catch {
+          // 忽略
+        }
+        try {
+          stopEventHandle?.stop?.();
+        } catch {
+          // 忽略
+        }
+        // 若卸载时外层没被别家再包一层，则恢复原 emit；若已被包过，清掉钩子变空操作
+        if (source && (source as any)[ABORT_GATE_TAG]) {
+          if (originalEmit && source.emit === wrappedEmit) {
+            source.emit = originalEmit;
+            delete (source as any)[ABORT_GATE_TAG];
+          } else {
+            (source as any)[ABORT_GATE_TAG].setHooks(() => {}, () => false);
+          }
+        }
+      };
+    },
+    markSendAborted(options?: any): void {
+      if (options && typeof options === 'object') {
+        abortedParams.add(options);
+      } else {
+        abortCurrentEmitFallback = true;
+      }
+    },
+    wasStoppedDuringCurrentSend(): boolean {
+      return stoppedDuringCurrentEmit;
+    },
+    beginStopButtonUi(onStop: () => void): () => void {
+      activeStopHandler = onStop;
+      const doc = getHostWindowSafe().document;
+      const stopButton = doc?.getElementById('mes_stop') as HTMLElement | null;
+      const body = stopButton?.ownerDocument?.body;
+      if (!stopButton || !body) {
+        return () => {
+          if (activeStopHandler === onStop) activeStopHandler = null;
+        };
+      }
+      const prevDisplay = stopButton.style.display;
+      const prevGenerating = body.dataset.generating;
+      stopButton.style.display = 'flex';
+      body.dataset.generating = 'true';
+      let restored = false;
+      return () => {
+        if (restored) return;
+        restored = true;
+        if (activeStopHandler === onStop) activeStopHandler = null;
+        try {
+          stopButton.style.display = prevDisplay;
+          if (prevGenerating === undefined) delete body.dataset.generating;
+          else body.dataset.generating = prevGenerating;
+        } catch {
+          // 忽略
+        }
+      };
+    },
+  };
 }
 
 /** 真实宿主: 酒馆助手全局在这里被包一层, 别处不再直接碰它们 */
@@ -167,7 +404,17 @@ function createTavernHost(): Host {
       onMessageSwiped: listener => eventOn(tavern_events.MESSAGE_SWIPED, listener),
       onChatChanged: listener => eventOn(tavern_events.CHAT_CHANGED, listener),
       onGenerationAfterCommands: listener => eventOn(tavern_events.GENERATION_AFTER_COMMANDS, listener),
+      onGenerationAfterCommandsLast: listener => {
+        try {
+          if (typeof eventMakeLast === 'function') return eventMakeLast(tavern_events.GENERATION_AFTER_COMMANDS, listener);
+        } catch {
+          // 回退 eventOn
+        }
+        return eventOn(tavern_events.GENERATION_AFTER_COMMANDS, listener);
+      },
+      onGenerationStopped: listener => eventOn(tavern_events.GENERATION_STOPPED, listener),
     },
+    preSend: createHostPreSend(),
     persona: {
       name: () => {
         try {
@@ -267,4 +514,4 @@ function injectHostForTest(next: Partial<Host>) {
 }
 
 export { createTavernHost, injectHostForTest, useHost };
-export type { Host, HostAcu, HostChat, HostEjs, HostEvents, HostInject, HostMacros, HostModel, HostPersona, HostVars, HostWorldbook };
+export type { Host, HostAcu, HostChat, HostEjs, HostEvents, HostInject, HostMacros, HostModel, HostPersona, HostPreSend, HostVars, HostWorldbook };
