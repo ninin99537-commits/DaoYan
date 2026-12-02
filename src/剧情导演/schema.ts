@@ -86,6 +86,8 @@ export const MemoryApiConfigSchema = z
     模型: z.string().default(''),
     模型列表: z.array(z.string()).default([]),
     流式: z.boolean().default(false),
+    /** 是否跟随主导演接口的「直连」开关（默认 true：主导演不走直连时，记忆与事前校准也自动走酒馆转发） */
+    直连跟随主接口: z.boolean().default(true),
     直连: z.boolean().default(true),
     温度: z.coerce
       .number()

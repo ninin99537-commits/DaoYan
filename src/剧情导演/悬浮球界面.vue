@@ -1647,7 +1647,8 @@
                   <label class="dj-field inline">最大token<input v-model.number="设置.记忆接口.最大token" type="number" min="512" max="65536" /></label>
                   <label class="dj-field inline">温度<input v-model.number="设置.记忆接口.温度" type="number" step="0.1" min="0" max="2" /></label>
                   <label class="dj-check"><input type="checkbox" v-model="设置.记忆接口.流式" :aria-checked="!!设置.记忆接口.流式" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>流式</label>
-                  <label class="dj-check"><input type="checkbox" v-model="设置.记忆接口.直连" :aria-checked="!!设置.记忆接口.直连" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>直连</label>
+                  <label class="dj-check"><input type="checkbox" v-model="设置.记忆接口.直连跟随主接口" :aria-checked="!!设置.记忆接口.直连跟随主接口" role="switch" @change="切直连" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>直连跟随主接口（当前：{{ 设置.接口.直连 ? '直连' : '酒馆转发' }}）</label>
+                  <label v-if="!设置.记忆接口.直连跟随主接口" class="dj-check"><input type="checkbox" v-model="设置.记忆接口.直连" :aria-checked="!!设置.记忆接口.直连" role="switch" @change="切直连" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>单独直连</label>
                 </div>
                 <p v-if="!记忆接口诊断.可用" class="dj-err-line"><span>{{ 记忆接口诊断.提示 }}</span></p>
                 <p v-if="记忆测试结果" :class="记忆测试结果.可用 ? 'dj-ok-line' : 'dj-err-line'">

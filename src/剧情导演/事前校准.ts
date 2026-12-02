@@ -105,11 +105,12 @@ export function 解析事前校准接口配置(settings: Settings) {
   const 记 = settings.记忆接口;
   if (记?.独立配置 && (String(记.地址 ?? '').trim() || String(记.模型 ?? '').trim())) {
     const 限 = Math.max(1024, Math.min(4096, Number(记.最大token) || 2048));
+    const 走直连 = 记.直连跟随主接口 !== false ? !!settings.接口.直连 : (记.直连 ?? true);
     return {
       地址: String(记.地址 ?? '').trim() || settings.接口.地址,
       密钥: String(记.密钥 ?? '').trim() || settings.接口.密钥,
       模型: String(记.模型 ?? '').trim() || settings.接口.模型,
-      直连: 记.直连,
+      直连: 走直连,
       流式: false,
       温度: 0.2,
       最大token: 限,
@@ -120,7 +121,7 @@ export function 解析事前校准接口配置(settings: Settings) {
     地址: settings.接口.地址,
     密钥: settings.接口.密钥,
     模型: settings.接口.模型,
-    直连: settings.接口.直连,
+    直连: !!settings.接口.直连,
     流式: false,
     温度: 0.2,
     最大token: 主限,
@@ -186,6 +187,7 @@ export async function 执行事前校准(参数: 执行事前校准参数): Prom
 
   const restoreUi = preSend
     ? preSend.beginStopButtonUi(() => {
+        if (超时) return;
         用户主动中止 = true;
         controller.abort();
       })
@@ -194,6 +196,7 @@ export async function 执行事前校准(参数: 执行事前校准参数): Prom
   const 超时毫秒 = Math.max(2000, Number(参数.settings.导演.事前校准超时毫秒) || 8000);
   const timer = setTimeout(() => {
     超时 = true;
+    restoreUi();
     controller.abort();
   }, 超时毫秒);
 
