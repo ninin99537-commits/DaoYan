@@ -37,6 +37,14 @@ export const 直连超时 = 300_000;
 /** 本次页面里直连已被判"连不上"(降级成转发后不再每轮重试) */
 let 直连降级 = false;
 
+/** 导演自身正在调用 TavernHelper.generateRaw 的计数（用于防止 generateRaw 触发的 GENERATION_AFTER_COMMANDS 重入事前校准） */
+let 活跃酒馆转发计数 = 0;
+
+/** 当前是否正处于剧情导演自己发起的酒馆转发 generateRaw 请求中 */
+export function 导演正在酒馆转发(): boolean {
+  return 活跃酒馆转发计数 > 0;
+}
+
 /** 直连是否已降级给转发(面板用它提示"现在走的是酒馆转发") */
 export function 直连是否已降级(): boolean {
   return 直连降级;
@@ -189,6 +197,11 @@ export interface ChatOptions {
   config?: Partial<ApiConfig>;
   /** 可选：日志标签（默认「剧情导演」） */
   标签?: string;
+  /**
+   * 避开 TavernHelper.generateRaw 生成管线（用于 GENERATION_AFTER_COMMANDS 内的事前校准）：
+   * 走酒馆转发时直接 POST `/api/backends/chat-completions/generate`，绝不重入 Generate() 引发死循环卡死。
+   */
+  避开生成管线?: boolean;
 }
 
 /** 真实请求序号: 用来数"这一次到底发了几次请求"(与提示条的档位无关, 永远打) */
@@ -249,6 +262,14 @@ export async function chatCompletion(messages: ChatMessage[], options: ChatOptio
     }
   }
 
+  // P8w 修复：在 GENERATION_AFTER_COMMANDS 内（如事前校准）绝不能调 TavernHelper.generateRaw，
+  // 否则 generateRaw 会重入 GENERATION_AFTER_COMMANDS 引发无限递归死循环把酒馆页面卡死；
+  // 改走酒馆后端 `/api/backends/chat-completions/generate`（同 ACU 做法）：走酒馆服务器无 CORS，且零重入、原生支持 AbortSignal。
+  if (options?.避开生成管线) {
+    记一次请求('酒馆后端转发', 提示字数, 最大token, false, 日志标签);
+    return await 酒馆后端转发请求({ base, 密钥, 模型, 温度, 最大token, messages, signal: abortSignal });
+  }
+
   // 转发: 最后一条 user 消息作为 user_input 传入, 避免 generateRaw 追加空消息
   let userInput = '';
   const orderedPrompts = messages.map(message => ({ role: message.role, content: message.content }));
@@ -271,6 +292,7 @@ export async function chatCompletion(messages: ChatMessage[], options: ChatOptio
     abortSignal.addEventListener('abort', () => reject(Error('用户已中断本次导演推进')), { once: true });
   });
   if (abortSignal) abortSignal.addEventListener('abort', stopHandler, { once: true });
+  活跃酒馆转发计数++;
   try {
     const result = await Promise.race([
       useHost().model.raw({
@@ -308,7 +330,78 @@ export async function chatCompletion(messages: ChatMessage[], options: ChatOptio
     const errText = error instanceof Error ? error.message : String(error);
     throw Error(`通过酒馆服务器请求失败(${requestContext()}): ${errText}${policyBlockHint(errText)}`, { cause: error });
   } finally {
+    活跃酒馆转发计数 = Math.max(0, 活跃酒馆转发计数 - 1);
     if (abortSignal) abortSignal.removeEventListener('abort', stopHandler);
+  }
+}
+
+/**
+ * 酒馆后端直接转发：POST `/api/backends/chat-completions/generate`（绕开 TavernHelper.generateRaw）。
+ * 用于 GENERATION_AFTER_COMMANDS 内的事前校准：经过酒馆 Node 后端（无跨域），且不重入酒馆前端 Generate() 管线。
+ */
+async function 酒馆后端转发请求(p: {
+  base: string;
+  密钥: string;
+  模型: string;
+  温度: number;
+  最大token: number;
+  messages: ChatMessage[];
+  signal?: AbortSignal;
+}): Promise<string> {
+  const proxyFn = useHost().preSend?.proxyChatCompletion;
+  if (!proxyFn) {
+    throw Error('当前宿主环境不支持酒馆后端转发端点(/api/backends/chat-completions/generate)');
+  }
+  const 外部 = p.signal;
+  if (外部?.aborted) throw Error('用户已中断本次导演推进');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 直连超时);
+  const onAbort = () => controller.abort();
+  外部?.addEventListener('abort', onAbort, { once: true });
+  const 翻译中断 = (error: unknown): never => {
+    if (外部?.aborted) throw Error('用户已中断本次导演推进', { cause: error });
+    if (error instanceof Error && error.name === 'AbortError') throw Error('酒馆后端转发请求超时', { cause: error });
+    throw error;
+  };
+  const body: Record<string, unknown> = {
+    messages: p.messages.map(条 => ({ role: 条.role, content: 条.content })),
+    model: p.模型,
+    max_tokens: p.最大token,
+    temperature: p.温度,
+    stream: false,
+    chat_completion_source: 'custom',
+    custom_url: p.base,
+    custom_include_headers: p.密钥.trim() ? `Authorization: Bearer ${p.密钥.trim()}` : '',
+    reverse_proxy: p.base,
+    proxy_password: '',
+    group_names: [],
+    include_reasoning: false,
+    enable_web_search: false,
+    request_images: false,
+  };
+  try {
+    let response: Response;
+    try {
+      response = await proxyFn(body, controller.signal);
+    } catch (error) {
+      if (外部?.aborted || (error instanceof Error && error.name === 'AbortError')) return 翻译中断(error);
+      throw Error(`无法连接到酒馆后端转发接口(${requestContext()})`, { cause: error });
+    }
+    if (!response.ok) {
+      const errText = 可读错误(response.status, await response.text());
+      throw Error(`请求失败 (${errText})${policyBlockHint(errText)}`);
+    }
+    const data = await response.json();
+    if (data?.error) {
+      const message = typeof data.error === 'string' ? data.error : data.error?.message ?? JSON.stringify(data.error);
+      throw Error(`接口返回错误: ${String(message).slice(0, 300)}${policyBlockHint(String(message))}`);
+    }
+    const content = 取正文(data?.choices?.[0]);
+    if (!content) throw Error(`响应中没有找到有效的正文内容。${空正文说明(data?.choices?.[0], data)}`);
+    return content;
+  } finally {
+    clearTimeout(timer);
+    外部?.removeEventListener('abort', onAbort);
   }
 }
 

@@ -9,6 +9,7 @@ import { 中止内置记忆压缩, 重置记忆失败状态 } from './导演记�
 import { 重置向量失败状态 } from './记忆向量';
 import { remove本幕指令, renew本幕指令, sync编剧备忘, sync本幕指令, 应注入的指令文本 } from './注入';
 import { 执行事前校准 } from './事前校准';
+import { 导演正在酒馆转发 } from './api';
 import { toastInfo, toastWarning, 设提示档位 } from './toast';
 /** 2026-11-13 A 案: "疑似旧条目"只提示一次 —— 每次启动都弹等于噪音 */
 let 已提示过疑似旧条目 = false;
@@ -22,7 +23,7 @@ import './悬浮球界面';
  * 为什么要有: "发一条消息被调用多次"这类问题, 第一件事是确认**酒馆里跑的是哪一版**。
  * 控制台第一行的 `载入构建 xxx` 就是答案; 如果它和 dist 目录里的不一样, 说明导入的是旧文件。
  */
-export const 构建标记 = 'daoyan-2026-12-03-f6fa2657-P8w(开章防降维+势位精简+记忆与校准直连默认跟随主接口)';
+export const 构建标记 = 'daoyan-2026-12-03-7f88d33f-P8w(修复事前校准酒馆转发重入generateRaw卡死+纯后端转发+三重防重入锁)';
 
 setActivePinia(pinia);
 captureConsole();
@@ -217,9 +218,12 @@ $(() => {
   $(window).on('pagehide', () => {
     disposeAbortGate();
   });
+  /** 防重入锁：事前校准进行中或导演自身正在走 generateRaw 转发时，绝不再二次进入生成前处理 */
+  let 事前校准进行中 = false;
   const 生成前处理 = async (type?: unknown, options?: any, dryRun?: unknown) => {
     try {
-      // 跳过 dryRun / quiet 后台生成，避免酒馆算 token 或彼方/烟火/ACU 后台请求误覆盖刚刚写入的【本轮即时校准】
+      // 跳过 dryRun / quiet 后台生成，以及任何重入事件（防止后台 generateRaw 把自己再次拖进事前校准死循环）
+      if (事前校准进行中 || 导演正在酒馆转发()) return;
       const t = String(type ?? '').trim().toLowerCase();
       if (dryRun || t === 'quiet' || options?.quiet_prompt) return;
       const settings = getSettings();
@@ -253,17 +257,23 @@ $(() => {
       if (settings.导演.事前校准) {
         const 有效平静 = !!settings.导演.平静模式 || 读玩家纸条().暂缓轮数 > 0;
         const 基础指令 = 应注入的指令文本(store.data, settings, 暂停);
-        const 校准 = await 执行事前校准({
-          账本: store.data,
-          settings,
-          基础指令,
-          有效平静,
-          暂停注入: 暂停,
-          type,
-          options,
-          dryRun,
-          preSend: useHost().preSend,
-        });
+        事前校准进行中 = true;
+        let 校准: Awaited<ReturnType<typeof 执行事前校准>>;
+        try {
+          校准 = await 执行事前校准({
+            账本: store.data,
+            settings,
+            基础指令,
+            有效平静,
+            暂停注入: 暂停,
+            type,
+            options,
+            dryRun,
+            preSend: useHost().preSend,
+          });
+        } finally {
+          事前校准进行中 = false;
+        }
         if (校准.状态 === '用户中止') {
           toastInfo('已中止本次发送（事前校准已取消）', '剧情导演');
           return;

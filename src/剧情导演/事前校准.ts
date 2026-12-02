@@ -211,6 +211,7 @@ export async function 执行事前校准(参数: 执行事前校准参数): Prom
       max_tokens: config.最大token,
       signal: controller.signal,
       标签: '剧情导演·事前校准',
+      避开生成管线: true,
     });
     if (用户主动中止) {
       preSend?.markSendAborted(参数.options);

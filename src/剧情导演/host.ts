@@ -72,6 +72,11 @@ interface HostPreSend {
   wasStoppedDuringCurrentSend(): boolean;
   /** 等待期间显示酒馆原生红色停止按钮，点下立即触发 onStop；返回恢复函数 */
   beginStopButtonUi(onStop: () => void): () => void;
+  /**
+   * 绕开 TavernHelper.generateRaw / Generate() 管线，直接 POST 酒馆后端 `/api/backends/chat-completions/generate` 转发。
+   * 用于 GENERATION_AFTER_COMMANDS 内的事前校准：同样走酒馆服务器无 CORS，但绝不重入 Generate() 引发死循环卡死。
+   */
+  proxyChatCompletion?(payload: Record<string, unknown>, signal?: AbortSignal): Promise<Response>;
 }
 
 /** 当前用户人设(persona): 主角设定 */
@@ -268,19 +273,27 @@ function createHostPreSend(): HostPreSend {
         } else {
           let beforeHook = onBeforeEmit;
           let checkHook = onCheckAbort;
+          let foregroundEmitDepth = 0;
           originalEmit = source.emit;
           wrappedEmit = function (this: unknown, event: string, ...args: any[]) {
-            if (event !== gacType || !isUserForegroundSend(args)) return originalEmit.call(this, event, ...args);
+            if (event !== gacType || !isUserForegroundSend(args) || foregroundEmitDepth > 0) {
+              return originalEmit.call(this, event, ...args);
+            }
             const params = args[1];
             beforeHook();
+            foregroundEmitDepth++;
             return (async () => {
-              const result = await originalEmit.call(this, event, ...args);
-              if (checkHook(params)) {
-                const err = new Error('用户已中止事前校准，本次发送已取消。');
-                err.name = 'AbortError';
-                throw err;
+              try {
+                const result = await originalEmit.call(this, event, ...args);
+                if (checkHook(params)) {
+                  const err = new Error('用户已中止事前校准，本次发送已取消。');
+                  err.name = 'AbortError';
+                  throw err;
+                }
+                return result;
+              } finally {
+                foregroundEmitDepth = Math.max(0, foregroundEmitDepth - 1);
               }
-              return result;
             })();
           };
           source.emit = wrappedEmit;
@@ -355,6 +368,27 @@ function createHostPreSend(): HostPreSend {
           // 忽略
         }
       };
+    },
+    async proxyChatCompletion(payload: Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
+      const hostWin = getHostWindowSafe() as any;
+      let baseHeaders: Record<string, string> = {};
+      try {
+        const h =
+          hostWin?.SillyTavern?.getContext?.()?.getRequestHeaders?.() ??
+          (SillyTavern as any)?.getContext?.()?.getRequestHeaders?.() ??
+          hostWin?.getRequestHeaders?.();
+        if (h && typeof h === 'object') baseHeaders = { ...h };
+      } catch {
+        // 忽略
+      }
+      const fetchFn: typeof fetch = typeof hostWin?.fetch === 'function' ? hostWin.fetch.bind(hostWin) : fetch;
+      return await fetchFn('/api/backends/chat-completions/generate', {
+        method: 'POST',
+        headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+        cache: 'no-cache',
+        body: JSON.stringify(payload),
+        signal,
+      });
     },
   };
 }
