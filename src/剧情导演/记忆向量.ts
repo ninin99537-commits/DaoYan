@@ -616,7 +616,7 @@ export type 向量请求器 = (
 export async function 后台补算记忆向量(
   条目们: 导演记忆条[],
   配置: EmbeddingApiConfig,
-  选项: { 请求器?: 向量请求器 } = {},
+  选项: { 请求器?: 向量请求器; 放宽上限?: boolean } = {},
 ): Promise<number> {
   if (!配置?.启用 || !构造向量端点(配置.地址) || !String(配置.模型 ?? '').trim()) return 0;
   if (向量补算进行中 || 读向量运行状态().冷却中 || 条目们.length === 0) return 0;
@@ -633,8 +633,8 @@ export async function 后台补算记忆向量(
     }
     if (缺失.length === 0) return 0;
 
-    // 优先补算最新一批，单轮最多补 单轮补算上限 条，防止打爆中转站限流；后台批算放宽超时至 >= 25s
-    const 本轮待补 = 缺失.slice(-单轮补算上限);
+    // 自动补算单轮最多补 单轮补算上限 条防限流；手动历史补压传 放宽上限=true 时按批全量补齐
+    const 本轮待补 = 选项.放宽上限 ? 缺失 : 缺失.slice(-单轮补算上限);
     const 请求 = 选项.请求器 ?? ((texts, cfg) => fetchEmbeddings(texts, cfg, { 超时覆盖毫秒: Math.max(Number(cfg.超时毫秒) || 15000, 25000) }));
 
     for (let i = 0; i < 本轮待补.length; i += 向量批大小) {

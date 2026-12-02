@@ -1569,6 +1569,7 @@
               <div class="dj-inline">
                 <label class="dj-field inline">补压起始楼层<input v-model.number="补压起始层" type="number" min="0" /></label>
                 <label class="dj-field inline">结束楼层<input v-model.number="补压结束层" type="number" min="0" /></label>
+                <label class="dj-field inline">并发数<input v-model.number="补压并发数" type="number" min="1" max="6" /></label>
                 <button class="dj-btn dj-mini" :disabled="补压中" @click="快捷填补压区间('最新')">填到最新楼</button>
                 <button class="dj-btn dj-mini" :disabled="补压中" @click="快捷填补压区间('窗口前')">填到窗口前</button>
               </div>
@@ -2418,6 +2419,7 @@ function 重置记忆熔断() {
 }
 const 补压起始层 = ref(1);
 const 补压结束层 = ref(0);
+const 补压并发数 = ref(3);
 const 补压覆盖已有 = ref(false);
 const 补压中 = ref(false);
 const 补压状态 = ref<补压进度 | null>(null);
@@ -2836,7 +2838,8 @@ async function 点击开始补压() {
       起始楼层: 起,
       结束楼层: 止,
       覆盖已有: !!补压覆盖已有.value,
-      当前时间文本: 账本.value.世界时间?.文本,
+      并发数: Math.max(1, Math.min(6, Math.round(Number(补压并发数.value) || 3))),
+      // P8s 修：历史补压跨越大量旧楼层，不传当前最新楼层的 世界时间（避免早期楼层的时间跨度被最新天数污染）
       主角名: 账本.value.当前视角 || host.persona.name() || undefined,
       读当前记忆: () => {
         const 聊记 = 读聊天内置记忆();
