@@ -93,10 +93,11 @@ export const MemoryApiConfigSchema = z
       .number()
       .default(0.2)
       .transform(value => _.clamp(value, 0, 2)),
+    /** 0 表示自动跟随主导演接口的「最大token」（避免推理模型深度思考时被小上限截断空正文） */
     最大token: z.coerce
       .number()
-      .default(4096)
-      .transform(value => Math.max(512, Math.min(65536, Math.round(value)))),
+      .default(0)
+      .transform(value => (!Number.isFinite(value) || value <= 0 ? 0 : Math.max(512, Math.min(131072, Math.round(value))))),
   })
   .prefault({});
 export type MemoryApiConfig = z.infer<typeof MemoryApiConfigSchema>;

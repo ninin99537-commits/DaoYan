@@ -71,7 +71,7 @@ export function 解析记忆接口配置(设置: Settings): ApiConfig {
     直连: 记.直连跟随主接口 !== false ? !!主.直连 : (记.直连 ?? true),
     温度: 记.温度 ?? 0.2,
     对账温度: 记.温度 ?? 0.2,
-    最大token: 记.最大token ?? 4096,
+    最大token: Number(记.最大token) > 0 ? Number(记.最大token) : 主.最大token,
   };
 }
 

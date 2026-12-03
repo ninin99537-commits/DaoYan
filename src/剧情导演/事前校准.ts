@@ -100,11 +100,11 @@ export function 解析事前校准输出(原文: string): string {
   return 净.length > 220 ? `${净.slice(0, 220)}…` : 净;
 }
 
-/** 优先复用「内置记忆独立接口」快模型；未启用或配置不全则回退主导演接口（预留 2048 token 避免推理模型思维链吃空输出） */
+/** 优先复用「内置记忆独立接口」快模型；未启用或配置不全则回退主导演接口，最大token 完整跟随所选接口配置不额外截断（防思考模型思维链被截空） */
 export function 解析事前校准接口配置(settings: Settings) {
   const 记 = settings.记忆接口;
   if (记?.独立配置 && (String(记.地址 ?? '').trim() || String(记.模型 ?? '').trim())) {
-    const 限 = Math.max(1024, Math.min(4096, Number(记.最大token) || 2048));
+    const 限 = Number(记.最大token) > 0 ? Number(记.最大token) : settings.接口.最大token;
     const 走直连 = 记.直连跟随主接口 !== false ? !!settings.接口.直连 : (记.直连 ?? true);
     return {
       地址: String(记.地址 ?? '').trim() || settings.接口.地址,
@@ -116,7 +116,6 @@ export function 解析事前校准接口配置(settings: Settings) {
       最大token: 限,
     };
   }
-  const 主限 = Math.max(1024, Math.min(4096, Number(settings.接口.最大token) || 2048));
   return {
     地址: settings.接口.地址,
     密钥: settings.接口.密钥,
@@ -124,7 +123,7 @@ export function 解析事前校准接口配置(settings: Settings) {
     直连: !!settings.接口.直连,
     流式: false,
     温度: 0.2,
-    最大token: 主限,
+    最大token: settings.接口.最大token,
   };
 }
 
