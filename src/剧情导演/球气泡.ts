@@ -2,10 +2,15 @@
 //
 // 悬浮球自己的 iframe 只有 40×40 且会被 clip-path 裁成"球 ∪ 面板"的并集，
 // 因此气泡挂在父文档中，紧贴真实球心（含被收纳插件搬走后的位置）弹出。
+// 外观：图纸上的引出标注 —— 直角细框，站在球**上方**（提示条贴在球左侧，两边不打架），
+// 一根引线垂到球顶；上方放不下就翻到球下方，引线跟着朝上。
 import { 悬浮球直径, 弹窗兜底配色, 弹窗变量, 深色 } from './主题';
 
 const 气泡ID = 'dj-orb-tip';
-const 与球间距 = 10;
+const 内容ID = 'dj-orb-tip-body';
+const 引线ID = 'dj-orb-tip-lead';
+const 端点ID = 'dj-orb-tip-dot';
+const 与球间距 = 12;
 
 function 父文档(): Document | null {
   try {
@@ -42,22 +47,35 @@ function 确保气泡(doc: Document): HTMLElement {
       'left:0',
       'top:0',
       'max-width:264px',
-      'padding:9px 12px',
-      'border-radius:10px',
+      'padding:8px 11px 9px',
+      'border-radius:0',
       `border:1px solid var(${弹窗变量.border},${弹窗兜底配色.border})`,
       `background:var(${弹窗变量.bg},${弹窗兜底配色.bg})`,
       `color:var(${弹窗变量.text},${弹窗兜底配色.text})`,
-      `font:12px/1.55 ${深色.body}`,
+      `font:12px/1.6 ${深色.body}`,
       'box-shadow:0 10px 26px rgba(0,0,0,.24)',
       'pointer-events:none',
       'opacity:0',
-      'transform:translateY(2px)',
+      'transform:translateY(3px)',
       'transition:opacity .15s ease,transform .15s ease',
       'z-index:2147482998',
       'white-space:pre-wrap',
       'word-break:break-word',
       'font-variant-numeric:tabular-nums',
     ].join(';');
+    const 内容 = doc.createElement('div');
+    内容.id = 内容ID;
+    const 引线 = doc.createElement('i');
+    引线.id = 引线ID;
+    引线.style.cssText =
+      `position:absolute;right:19.5px;top:100%;width:1px;height:${与球间距}px;` +
+      `background:var(${弹窗变量.border},${弹窗兜底配色.border});`;
+    const 端点 = doc.createElement('b');
+    端点.id = 端点ID;
+    端点.style.cssText =
+      `position:absolute;right:17.5px;top:calc(100% + ${与球间距 - 2}px);width:5px;height:5px;border-radius:50%;` +
+      `background:var(${弹窗变量.border},${弹窗兜底配色.border});`;
+    气泡.append(内容, 引线, 端点);
     doc.body.appendChild(气泡);
   }
   return 气泡;
@@ -96,34 +114,47 @@ export function 显示气泡(文本: string, 球心?: { x: number; y: number }):
   }
 
   const 标题行 = doc.createElement('div');
-  标题行.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:3px;font-weight:600;font-size:12px;';
-  const 点 = doc.createElement('span');
-  点.style.cssText = `width:6px;height:6px;border-radius:50%;background:var(${弹窗变量.accent},${弹窗兜底配色.accent});flex:none;`;
-  const 标题字 = doc.createElement('span');
-  标题字.textContent = 头;
-  标题行.append(点, 标题字);
+  标题行.style.cssText = 'font-weight:600;';
+  标题行.textContent = 头;
 
   const 节点们: Node[] = [标题行];
   if (细) {
     const 说明 = doc.createElement('div');
-    说明.style.cssText = 'opacity:.82;font-size:11.5px;line-height:1.55;';
+    说明.style.cssText = 'opacity:.82;font-size:11.5px;line-height:1.6;margin-top:1px;';
     说明.textContent = 细;
     节点们.push(说明);
   }
-  气泡.replaceChildren(...节点们);
+  const 内容 = doc.getElementById(内容ID) ?? 气泡;
+  内容.replaceChildren(...节点们);
 
   const win = doc.defaultView;
   const { x, y } = 锚点坐标(doc, 球心);
-  const 球左 = x - 悬浮球直径 / 2;
   const 球右 = x + 悬浮球直径 / 2;
+  const 球顶 = y - 悬浮球直径 / 2;
+  const 球底 = y + 悬浮球直径 / 2;
   const 宽 = 气泡.offsetWidth || 210;
   const 高 = 气泡.offsetHeight || 48;
-  let left = 球左 - 与球间距 - 宽;
-  if (left < 8) left = 球右 + 与球间距;
+  // 右对齐球的右缘（引线正好垂到球心），越界收进视口
+  let left = 球右 - 宽;
   left = Math.min(Math.max(left, 8), Math.max(8, (win?.innerWidth ?? 1080) - 宽 - 8));
-  const top = Math.min(Math.max(y - 高 / 2, 8), Math.max(8, (win?.innerHeight ?? 720) - 高 - 8));
+  // 默认站在球上方；上方放不下就翻到球下方
+  let top = 球顶 - 与球间距 - 高;
+  const 朝下 = top < 8;
+  if (朝下) top = 球底 + 与球间距;
+  top = Math.min(Math.max(top, 8), Math.max(8, (win?.innerHeight ?? 720) - 高 - 8));
   气泡.style.left = `${Math.round(left)}px`;
   气泡.style.top = `${Math.round(top)}px`;
+  // 引线与端点跟着朝向走
+  const 引线 = doc.getElementById(引线ID) as HTMLElement | null;
+  const 端点 = doc.getElementById(端点ID) as HTMLElement | null;
+  if (引线) {
+    引线.style.top = 朝下 ? 'auto' : '100%';
+    引线.style.bottom = 朝下 ? '100%' : 'auto';
+  }
+  if (端点) {
+    端点.style.top = 朝下 ? 'auto' : `calc(100% + ${与球间距 - 2}px)`;
+    端点.style.bottom = 朝下 ? `calc(100% + ${与球间距 - 2}px)` : 'auto';
+  }
   气泡.style.opacity = '1';
   气泡.style.transform = 'translateY(0)';
 }
@@ -134,6 +165,6 @@ export function 藏气泡(): void {
   const 气泡 = doc.getElementById(气泡ID);
   if (气泡) {
     (气泡 as HTMLElement).style.opacity = '0';
-    (气泡 as HTMLElement).style.transform = 'translateY(2px)';
+    (气泡 as HTMLElement).style.transform = 'translateY(3px)';
   }
 }

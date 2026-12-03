@@ -288,7 +288,28 @@ function 清理孤儿快照楼层(anchorFloor: number, retained: number[], 强�
   } catch {
     聊天 = null;
   }
-  const 同聊续扫 = !强制全扫 && 聊天 !== null && 孤儿清理水位 !== null && 孤儿清理水位.聊天 === 聊天 && anchorFloor >= 孤儿清理水位.锚点;
+  let 实时末层 = -1;
+  try {
+    实时末层 = useHost().chat.lastMessageId();
+  } catch {
+    实时末层 = -1;
+  }
+  // 删楼回退导致当前最高楼层（或实时末层）低于上次扫描水位时，重置水位为 0 全量重扫
+  const 回退到水位前 =
+    孤儿清理水位 !== null &&
+    聊天 !== null &&
+    孤儿清理水位.聊天 === 聊天 &&
+    (anchorFloor < 孤儿清理水位.锚点 || (实时末层 >= 0 && 实时末层 < 孤儿清理水位.锚点));
+  if (回退到水位前) {
+    孤儿清理水位 = { 聊天: 聊天!, 锚点: 0 };
+  }
+  const 同聊续扫 =
+    !强制全扫 &&
+    !回退到水位前 &&
+    聊天 !== null &&
+    孤儿清理水位 !== null &&
+    孤儿清理水位.聊天 === 聊天 &&
+    anchorFloor >= 孤儿清理水位.锚点;
   const 起始 = 同聊续扫 ? Math.max(0, 孤儿清理水位!.锚点) : 0;
   for (let fid = 起始; fid <= anchorFloor; fid++) {
     if (retainedSet.has(fid)) continue;
@@ -372,19 +393,18 @@ export function writeStateSnapshot(data: 导演账本, anchorFloor: number, proc
     console.error(`[剧情导演] 写入楼层快照失败(楼层 #${anchorFloor}):`, error);
     return false;
   }
-  const 原楼层串 = meta.快照楼层.join(',');
+  const 原快照楼层 = [...meta.快照楼层];
+  const 原有同层快照 = 原快照楼层.includes(anchorFloor);
+  const 原楼层串 = 原快照楼层.join(',');
   const 原清空层 = meta.清空层;
   meta.快照楼层 = meta.快照楼层.filter(floor => floor !== anchorFloor);
   meta.快照楼层.push(anchorFloor);
   meta.快照楼层.sort((a, b) => a - b);
   const limit = snapshotLimit();
+  // 先收集待删超限楼层，等 saveMeta 成功落盘后再物理删除，避免 saveMeta 失败导致最老快照不可逆丢失
+  const 待删超限楼层: number[] = [];
   while (meta.快照楼层.length > limit) {
-    const removed = meta.快照楼层.shift() as number;
-    try {
-      useHost().vars.del(STORAGE_KEY, { type: 'message', message_id: removed });
-    } catch {
-      // 楼层可能已不存在, 忽略
-    }
+    待删超限楼层.push(meta.快照楼层.shift() as number);
   }
   if (consumeClearLayer) meta.清空层 = 0;
 
@@ -405,8 +425,25 @@ export function writeStateSnapshot(data: 导演账本, anchorFloor: number, proc
         ...(档案池有新增 ? { 合并历史档案池: 新增档案池 } : {}),
       })
     ) {
+      meta.快照楼层 = 原快照楼层;
+      meta.清空层 = 原清空层;
+      // 若本次是向新楼层写入快照，清理刚写入的孤儿楼层变量（已有同层旧快照时不删）
+      if (!原有同层快照) {
+        try {
+          useHost().vars.del(STORAGE_KEY, { type: 'message', message_id: anchorFloor });
+        } catch {
+          // 忽略
+        }
+      }
       console.error(`[剧情导演] 快照已写进楼层 #${anchorFloor}, 但索引或内置记忆没登记成功 —— 下次读回会跳过它`);
       return false;
+    }
+  }
+  for (const removed of 待删超限楼层) {
+    try {
+      useHost().vars.del(STORAGE_KEY, { type: 'message', message_id: removed });
+    } catch {
+      // 楼层可能已不存在, 忽略
     }
   }
   // 索引与档案池落盘成功后，顺手清掉被酒馆/MVU 继承到非索引/用户楼层的旧副本
@@ -496,8 +533,11 @@ export function discardSnapshotAt(floorId: number): boolean {
   const meta = loadMeta();
   if (!meta.快照楼层.includes(floorId)) return false;
   meta.快照楼层 = meta.快照楼层.filter(floor => floor !== floorId);
-  // 2026-11-13 H-1: 同上 —— 撤销后 meta 写不回去 = 那一楼下次还会被当成"有效快照"
-  if (!saveMeta(meta)) console.error('[剧情导演] 撤销快照后 meta 没写回去 —— 那一楼下次还会被当成有效快照');
+  // 2026-11-13 H-1 + C2: meta 写回失败时不物理删除楼层快照，保持索引与楼层一致并如实返回 false
+  if (!saveMeta(meta)) {
+    console.error('[剧情导演] 撤销快照后 meta 没写回去 —— 已中止删除楼层快照以保持磁盘一致');
+    return false;
+  }
   try {
     useHost().vars.del(STORAGE_KEY, { type: 'message', message_id: floorId });
   } catch {
@@ -506,9 +546,20 @@ export function discardSnapshotAt(floorId: number): boolean {
   return true;
 }
 
-/** 清空全部账本数据: 物理删除所有楼层快照 + 重置元数据, 记录当前楼层为「清空层」 */
+/** 清空全部账本数据: 先重置元数据, 成功后物理删除所有楼层快照并记录当前楼层为「清空层」 */
 export function clearAllData(): number {
   const meta = loadMeta();
+  const fresh = emptyMeta();
+  try {
+    fresh.清空层 = useHost().chat.lastMessageId();
+  } catch {
+    // 保持 0
+  }
+  // C2: 先落盘重置 meta（含内置记忆与历史档案池），失败时保留旧楼层快照不破坏磁盘一致性
+  if (!saveMeta(fresh, { 同步内置记忆: [], 合并历史档案池: null })) {
+    console.error('[剧情导演] 清空账本后 meta 没写回去 —— 已保留原楼层快照以保持磁盘一致');
+    return meta.清空层;
+  }
   for (const floorId of meta.快照楼层) {
     try {
       useHost().vars.del(STORAGE_KEY, { type: 'message', message_id: floorId });
@@ -516,14 +567,6 @@ export function clearAllData(): number {
       // 忽略
     }
   }
-  const fresh = emptyMeta();
-  try {
-    fresh.清空层 = useHost().chat.lastMessageId();
-  } catch {
-    // 保持 0
-  }
-  // 2026-11-13 H-1: 清空后 meta 写不回去 = 旧楼层登记还留着；同步清空聊天级单份内置记忆与历史档案池
-  if (!saveMeta(fresh, { 同步内置记忆: [], 合并历史档案池: null })) console.error('[剧情导演] 清空账本后 meta 没写回去 —— 旧楼层登记还留着');
   if (fresh.清空层 > 0) 清理孤儿快照楼层(fresh.清空层, [], true);
   // P8l: 清空账本时一并清掉当前聊天的玩家纸条与暂缓催戏计数，避免旧局暂缓残留在新局生效（本来为空时不重复写盘）
   const 原纸条 = 读玩家纸条();

@@ -339,12 +339,28 @@ export function 计算待压缩批次(
     .sort((a, b) => a.楼层 - b.楼层);
   if (有效楼层.length <= 窗口) return null;
 
-  const 已覆盖最大 = (已有记忆 ?? []).reduce((最大, 条) => Math.max(最大, Number(条.结束楼层) || 0), 0);
-  const 滚出窗口 = 有效楼层.slice(0, 有效楼层.length - 窗口).filter(x => x.楼层 > 已覆盖最大);
-  if (滚出窗口.length < 批大小) return null;
+  const 已有 = 已有记忆 ?? [];
+  const 滚出候选 = 有效楼层.slice(0, 有效楼层.length - 窗口);
+  const 连续未覆盖段们: 待压缩楼层[][] = [];
+  let 当前段: 待压缩楼层[] = [];
+  for (const 楼 of 滚出候选) {
+    const 已覆盖 = 已有.some(条 => 条.起始楼层 <= 楼.楼层 && 楼.楼层 <= 条.结束楼层);
+    if (已覆盖) {
+      if (当前段.length > 0) {
+        连续未覆盖段们.push(当前段);
+        当前段 = [];
+      }
+    } else {
+      当前段.push(楼);
+    }
+  }
+  if (当前段.length > 0) 连续未覆盖段们.push(当前段);
+
+  const 命中段 = 连续未覆盖段们.find(段 => 段.length >= 批大小);
+  if (!命中段) return null;
 
   const 单批上限 = Math.max(批大小, 单次压缩最大条数);
-  const 选中 = 滚出窗口.slice(0, 单批上限);
+  const 选中 = 命中段.slice(0, 单批上限);
   return {
     楼层们: 选中,
     起始楼层: 选中[0].楼层,
@@ -550,6 +566,18 @@ export function 消费待合并内置记忆(chatId: string, 最大楼层?: numbe
   const 结果 = 读取待合并内置记忆(键, 最大楼层, 清空层);
   待合并记忆池.delete(键);
   return 结果;
+}
+
+/** 删楼 / Swipe 后同步裁剪待合并池：仅保留 `结束楼层 <= 最大保留楼层` 的记录 */
+export function 裁剪待合并内置记忆(chatId: string, 最大保留楼层: number): void {
+  const 键 = String(chatId ?? '').trim();
+  if (!键 || !Number.isFinite(最大保留楼层)) return;
+  const 列 = 待合并记忆池.get(键);
+  if (!列 || 列.length === 0) return;
+  const 限 = Math.floor(最大保留楼层);
+  const 保留 = 列.filter(x => x.结束楼层 <= 限);
+  if (保留.length > 0) 待合并记忆池.set(键, 保留);
+  else 待合并记忆池.delete(键);
 }
 
 /** 清空某聊天（或全部）的待合并记忆缓冲，同时中止在途压缩（清空账本时调用） */

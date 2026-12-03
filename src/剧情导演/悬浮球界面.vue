@@ -19,35 +19,31 @@
       @pointerdown="onOrbPointerDown"
       @click="onOrbClick"
     >
-      <span class="dj-orb-ring" aria-hidden="true"></span>
-      <!-- 张力弧(环长 = 张力/10) —— 不打开面板也看得出节奏; 与球标/环同一 grid 叠层 -->
+      <!-- 张力弧(环长 = 张力/10) —— 不打开面板也看得出节奏; 与球标/必演点同一 grid 叠层, 五态都画 -->
       <svg class="dj-orb-arc" viewBox="0 0 40 40" aria-hidden="true">
         <circle cx="20" cy="20" r="17.5" pathLength="100" :stroke-dasharray="`${张力弧} 100`" />
       </svg>
-      <!-- 本幕有确定事件/兑现目标时亮一个片场红点(右上角, grid 对齐) -->
+      <!-- 本幕有确定事件/兑现目标时亮一个荧光笔点(右上角, grid 对齐) -->
       <span v-if="有必演" class="dj-orb-dot" aria-hidden="true"></span>
       <span class="dj-orb-glyph" aria-hidden="true">
-        <!-- 球标 = 场记刻度（自绘 SVG：单色 currentColor + 描边 1.6px + 宽取球的 47%）。
-             球标只承担身份、不承担状态 —— 五态里形态不变，变的只有环/色/动效；
-             「编排中」三根刻度依次亮起，prefers-reduced-motion 下静止。 -->
+        <!-- 球标 = 导演的扩音器（自绘 SVG：单色 currentColor + 描边 1.6px + 宽取球的 47%）。
+             球标只承担身份、不承担状态 —— 五态里形态不变，变的只有环/色/动效。 -->
         <svg class="dj-mark" viewBox="0 0 24 24">
-          <path class="dj-tk-base" d="M4.5 7.5h15" />
-          <path class="dj-tk dj-tk1" d="M7.5 11.2v6.6" />
-          <path class="dj-tk dj-tk2" d="M12 9.2v8.6" />
-          <path class="dj-tk dj-tk3" d="M16.5 12.6v5.2" />
-          <path class="dj-tk-base" d="M4.5 19.6h15" />
+          <path d="M4 10v4a1 1 0 0 0 1 1h2l7 4V5L7 9H5a1 1 0 0 0-1 1Z" />
+          <path d="M17.5 9.5a3.5 3.5 0 0 1 0 5" />
+          <path d="M7.5 15v3.5a1.5 1.5 0 0 0 3 0V16" />
         </svg>
       </span>
+      <!-- 剧终: 扩音器上一道红笔划线 -->
+      <svg class="dj-orb-cut" viewBox="0 0 40 40" aria-hidden="true"><path d="M8.5 31.5 31.5 8.5" /></svg>
     </div>
 
     <!-- 面板(iframe 打开时扩到"球∪面板"联合矩形, clip-path 裁成并集) -->
     <div v-if="panelOpen" class="dj-panel" :class="{ 'is-wide': isWide, 'is-narrow': isNarrow, 'is-closing': 收起中 }" ref="panelRef" :style="panelStyleRef">
-      <!-- 场记节拍标尺：剧场暗房的签名微结构，编排中扫光 -->
-      <div class="dj-slate-bar" :class="{ 'is-busy': 更新中 }" aria-hidden="true"></div>
       <header class="dj-head" ref="headerEl" @pointerdown="onPanelPointerDown">
         <span class="dj-head-mark" :class="`is-${状态条.级别}`" aria-hidden="true">
           <svg class="i" viewBox="0 0 24 24">
-            <path d="M4.5 7.5h15M7.5 11.2v6.6M12 9.2v8.6M16.5 12.6v5.2M4.5 19.6h15" />
+            <path d="M4 10v4a1 1 0 0 0 1 1h2l7 4V5L7 9H5a1 1 0 0 0-1 1Z" /><path d="M17.5 9.5a3.5 3.5 0 0 1 0 5" /><path d="M7.5 15v3.5a1.5 1.5 0 0 0 3 0V16" />
           </svg>
         </span>
         <div class="dj-head-info">
@@ -74,6 +70,14 @@
           </button>
         </div>
       </header>
+
+      <!-- 图签格：章 / 幕 / 张力 / 世界时间（一眼看清"演到哪了"，不打开任何折叠项） -->
+      <div class="dj-tb">
+        <div><span>章</span><b>{{ 账本.章回?.章号 ?? '—' }}</b></div>
+        <div><span>幕</span><b>{{ 账本.章回 ? `${账本.章回.当前幕号 || 1} / ${(账本.章回.幕纲 || []).length || '—'}` : '—' }}</b></div>
+        <div><span>张力</span><b>{{ 账本.张力?.当前 ?? 0 }}</b></div>
+        <div><span>世界时间</span><b>{{ 账本.世界时间 ? `第 ${世界天数} 天` : '—' }}</b></div>
+      </div>
 
       <nav class="dj-tabs" aria-label="功能分区">
         <button v-for="页 in 页列表" :key="页" :class="{ on: 当前页 === 页 }" :aria-current="当前页 === 页 ? 'page' : undefined" @click="当前页 = 页">{{ 页 }}</button>
@@ -149,7 +153,7 @@
               <span v-if="账本.当前指令" class="dj-tag">{{ 账本.当前指令.节拍 }}</span>
             </p>
             <p v-if="本章进度 || 账本.世界时间" class="dj-desk-sub">
-              <span v-if="账本.世界时间">第 {{ 世界天数 }} 天<template v-if="账本.世界时间.文本"> · {{ 账本.世界时间.文本 }}</template></span>
+              <span v-if="账本.世界时间?.文本">{{ 账本.世界时间.文本 }}</span>
               <span v-if="本章进度" class="dj-desk-sep">{{ 本章进度 }}</span>
             </p>
             <p v-if="账本.当前指令?.必演" class="dj-must">
@@ -163,8 +167,8 @@
               </span>
             </p>
             <!-- 2026-11-24 P2b E2: 上一轮核验（面板终于能回答"上一轮为什么这样"） -->
-            <div v-if="账本.上一幕核验" class="dj-know">
-              <div class="dj-know-h">上一轮核验（导演怎么判的 / 代码怎么核的）</div>
+            <div v-if="账本.上一幕核验" class="dj-know is-fold" :class="{ open: 展开集.includes('核验') }">
+              <div class="dj-know-h" role="button" tabindex="0" :aria-expanded="展开集.includes('核验')" @click="切展开('核验')" @keydown.enter.prevent="切展开('核验')" @keydown.space.prevent="切展开('核验')">上一轮核验（导演怎么判的 / 代码怎么核的）</div>
               <p class="dj-muted">
                 <span class="dj-tag">{{ 账本.上一幕核验.已执行 ? '已执行' : '未执行' }}</span>
                 <template v-if="账本.上一幕核验.被改变"><span class="dj-tag warn">被改变</span></template>
@@ -177,8 +181,8 @@
               </p>
             </div>
             <!-- 反全知: 导演自己过关的三问(他知道吗/证据/怎么办)。代码不判断对错, 只把它摊开给你看 -->
-            <div v-if="(账本.当前指令?.知情核对 ?? []).length" class="dj-know">
-              <div class="dj-know-h">知情核对（导演自查：这件事他知道吗）</div>
+            <div v-if="(账本.当前指令?.知情核对 ?? []).length" class="dj-know is-fold" :class="{ open: 展开集.includes('知情') }">
+              <div class="dj-know-h" role="button" tabindex="0" :aria-expanded="展开集.includes('知情')" @click="切展开('知情')" @keydown.enter.prevent="切展开('知情')" @keydown.space.prevent="切展开('知情')">知情核对（导演自查：这件事他知道吗）</div>
               <p v-for="(条, i) in 账本.当前指令?.知情核对 ?? []" :key="i" class="dj-muted">
                 <span class="dj-tag">{{ 条.知道吗 }}</span>{{ 条.角色 }}<template v-if="条.事">：{{ 条.事 }}</template><template v-if="条.证据">（凭{{ 条.证据 }}）</template><template v-if="条.处理"> → {{ 条.处理 }}</template>
               </p>
@@ -188,11 +192,11 @@
                  面板只显示后者 = 可观测性回退：真正在管这一场的那句话看不见。 -->
             <p v-if="(账本.当前指令?.硬约束 ?? []).length || 账本.当前指令?.硬性要求" class="dj-p">{{ 首行((账本.当前指令?.硬约束 ?? [])[0] ?? 账本.当前指令?.硬性要求 ?? '') }}</p>
             <!-- 本章契约（P7 换轨后真正生效的编排载体：预计场数 / 波形 / 章调 / 义务清单与编辑） -->
-            <div v-if="账本.章回?.契约" class="dj-know">
-              <div class="dj-know-h">
-                本章契约
+            <div v-if="账本.章回?.契约" class="dj-know is-fold" :class="{ open: 展开集.includes('契约') }">
+              <div class="dj-know-h" role="button" tabindex="0" :aria-expanded="展开集.includes('契约')" @click="切展开('契约')" @keydown.enter.prevent="切展开('契约')" @keydown.space.prevent="切展开('契约')">
+                <b>本章契约</b>
                 <span class="dj-tag">{{ 账本.章回.契约.波形 || '蓄势' }}</span>
-                <span class="dj-muted">预计 {{ 账本.章回.契约.预计场数 }} 场<template v-if="账本.章回.契约.章调"> · 章调：{{ 账本.章回.契约.章调 }}</template></span>
+                <span class="dj-muted">预计 {{ 账本.章回.契约.预计场数 }} 场<template v-if="账本.章回.契约.章调"><span class="dj-fold-more"> · 章调：{{ 账本.章回.契约.章调 }}</span></template></span>
               </div>
               <p v-for="义 in 账本.章回.契约.义务 || []" :key="义.目标引用" class="dj-muted">
                 <span class="dj-tag" :class="{ warn: 义.状态 === '已撤下' }">{{ 义务实时状态(义) }}</span>
@@ -224,13 +228,16 @@
                 <p class="dj-hint">契约是当前生效的编排载体，改完会立即重新注入给正文 AI。</p>
               </div>
             </div>
-            <!-- 中点(2026-11-12): 这一章的转折锚点 —— 摆出来, 才看得出"半程有没有翻面" -->
-            <p v-if="账本.章回?.中点?.内容" class="dj-muted">
-              <span class="dj-tag">{{ 账本.章回.中点.过了 ? '中点·已兑现' : '中点·未兑现' }}</span>
-              {{ 账本.章回.中点.类型 }}：{{ 账本.章回.中点.内容 }}
-            </p>
-            <!-- 终局五步(2026-11-12): 收官期间每轮只走一步, 台上要说清现在第几步 -->
-            <p v-if="收官请求" class="dj-muted"><span class="dj-tag">终局</span>第 {{ 终局步 }}/5 步</p>
+            <div v-if="账本.章回?.中点?.内容 || 收官请求" class="dj-know is-fold" :class="{ open: 展开集.includes('中点') }">
+              <div class="dj-know-h" role="button" tabindex="0" :aria-expanded="展开集.includes('中点')" @click="切展开('中点')" @keydown.enter.prevent="切展开('中点')" @keydown.space.prevent="切展开('中点')">中点与终局</div>
+              <!-- 中点(2026-11-12): 这一章的转折锚点 —— 摆出来, 才看得出"半程有没有翻面" -->
+              <p v-if="账本.章回?.中点?.内容" class="dj-muted">
+                <span class="dj-tag">{{ 账本.章回.中点.过了 ? '中点·已兑现' : '中点·未兑现' }}</span>
+                {{ 账本.章回.中点.类型 }}：{{ 账本.章回.中点.内容 }}
+              </p>
+              <!-- 终局五步(2026-11-12): 收官期间每轮只走一步, 台上要说清现在第几步 -->
+              <p v-if="收官请求" class="dj-muted"><span class="dj-tag">终局</span>第 {{ 终局步 }}/5 步</p>
+            </div>
             <div class="dj-tension">
               <b class="dj-tension-v">{{ 账本.张力?.当前 ?? 0 }}</b><span>/10</span>
               <div class="dj-bar"><i :style="{ width: ((账本.张力?.当前 ?? 0) * 10) + '%' }"></i></div>
@@ -327,8 +334,8 @@
           </div>
 
           <!-- P8l 低摩擦场外纠偏：给导演递纸条（自动过期）+ 临时暂缓催戏 N 轮（无弹窗拦截） -->
-          <div class="dj-card dj-span-all">
-            <div class="dj-card-h">给导演递纸条<span class="k">· 临时场外纠偏，到期自动失效</span></div>
+          <div class="dj-card dj-span-all is-fold" :class="{ open: 展开集.includes('纸条') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('纸条')" @click="切展开('纸条')" @keydown.enter.prevent="切展开('纸条')" @keydown.space.prevent="切展开('纸条')">给导演递纸条<span class="k">临时场外纠偏，到期自动失效</span></div>
             <div class="dj-inline">
               <input
                 v-model="纸条输入"
@@ -368,11 +375,14 @@
             </div>
           </div>
 
-          <div v-if="活跃冲突.length" class="dj-card">
-            <div class="dj-card-h">活跃冲突</div>
+          <div v-if="活跃冲突.length" class="dj-card is-fold" :class="{ open: 展开集.includes('冲突') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('冲突')" @click="切展开('冲突')" @keydown.enter.prevent="切展开('冲突')" @keydown.space.prevent="切展开('冲突')">活跃冲突<span class="k">{{ 活跃冲突.length }} 条</span></div>
             <div v-for="c in 活跃冲突" :key="c.名" class="dj-row">
-              <b>{{ c.名 }}</b><span class="dj-tag">{{ c.阶段 }}</span><span class="dj-muted">强度 {{ c.强度 }}/10</span>
-              <p class="dj-p">{{ c.下一步 }}</p>
+              <div class="dj-row-h">
+                <b>{{ c.名 }}</b><span class="dj-tag">{{ c.阶段 }}</span>
+                <span class="dj-meter" :title="`强度 ${c.强度}/10`"><span>强度</span><span class="num">{{ c.强度 }}</span><span class="dj-bar"><i :style="{ width: Math.min(100, Math.max(0, c.强度 * 10)) + '%' }"></i></span></span>
+              </div>
+              <p class="dj-p"><span class="dj-k">下一步</span>{{ c.下一步 }}</p>
             </div>
           </div>
         </section>
@@ -604,8 +614,8 @@
             <p v-if="(账本.历史档案?.伏笔 || []).length" class="dj-muted">已归档 {{ 账本.历史档案.伏笔.length }} 条（已引爆/已消亡，保留完整证据链；不占活跃工作集）</p>
           </div>
 
-          <div class="dj-card">
-            <div class="dj-card-h">冲突账</div>
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('冲突账') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('冲突账')" @click="切展开('冲突账')" @keydown.enter.prevent="切展开('冲突账')" @keydown.space.prevent="切展开('冲突账')">冲突账<span class="k">{{ (账本.冲突 || []).length }} 条</span></div>
             <div v-for="c in 账本.冲突" :key="c.名" class="dj-row">
               <b>{{ c.名 }}</b>
               <div class="dj-ctl-dd">
@@ -638,8 +648,8 @@
             <p v-if="!(账本.冲突 || []).length" class="dj-empty">还没有登记冲突。</p>
           </div>
 
-          <div class="dj-card">
-            <div class="dj-card-h">角色弧线</div>
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('弧线') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('弧线')" @click="切展开('弧线')" @keydown.enter.prevent="切展开('弧线')" @keydown.space.prevent="切展开('弧线')">角色弧线<span class="k">{{ (账本.弧线 || []).length }} 条</span></div>
             <div v-for="a in 账本.弧线" :key="a.角色" class="dj-row">
               <b>{{ a.角色 }}</b>
               <div class="dj-ctl-dd">
@@ -673,10 +683,10 @@
           </div>
 
           <!-- 阶段 B: 角色命运册 —— 不可逆状态是硬约束, 面板支持改名同步、淡出过客收档与清理过客关系 -->
-          <div class="dj-card">
-            <div class="dj-card-h">
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('命运册') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('命运册')" @click="切展开('命运册')" @keydown.enter.prevent="切展开('命运册')" @keydown.space.prevent="切展开('命运册')">
               角色命运册
-              <span class="k">· 活跃 {{ (账本.角色命运 || []).length }} 人<template v-if="(账本.历史档案?.角色命运 || []).length">（已收档 {{ (账本.历史档案?.角色命运 || []).length }} 名过客）</template></span>
+              <span class="k">活跃 {{ (账本.角色命运 || []).length }} 人<template v-if="(账本.历史档案?.角色命运 || []).length">（已收档 {{ (账本.历史档案?.角色命运 || []).length }} 名过客）</template></span>
             </div>
             <p class="dj-hint">死亡、离场、永久后果与未解矛盾会约束后续每一幕，不会因为弧线闭环而消失。角色揭露真名可点「改名」全账本同步，过客可点「收档」或删掉已两讫的关系。</p>
             <div v-for="m in 账本.角色命运 || []" :key="m.角色ID" class="dj-row dj-fate" :class="命运状态类(m.状态)">
@@ -777,8 +787,8 @@
           </div>
 
           <!-- 两难困境（身不由己，2026-11-30，支持改状态或删除） -->
-          <div class="dj-card">
-            <div class="dj-card-h">两难困境<span class="k">· 身不由己的二选一</span></div>
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('两难') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('两难')" @click="切展开('两难')" @keydown.enter.prevent="切展开('两难')" @keydown.space.prevent="切展开('两难')">两难困境<span class="k">身不由己的二选一</span></div>
             <div v-for="d in 账本.两难困境 || []" :key="d.名" class="dj-row">
               <b>{{ d.名 }}</b>
               <div class="dj-ctl-dd">
@@ -830,8 +840,8 @@
           </div>
 
           <!-- 硬倒计时（明钟/暗钟，暗钟受防剧透折叠） -->
-          <div class="dj-card">
-            <div class="dj-card-h">硬倒计时<span class="k">· 明钟进备忘，暗钟默认防剧透折叠</span></div>
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('倒计时') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('倒计时')" @click="切展开('倒计时')" @keydown.enter.prevent="切展开('倒计时')" @keydown.space.prevent="切展开('倒计时')">硬倒计时<span class="k">明钟进备忘，暗钟默认防剧透折叠</span></div>
             <div v-for="t in 账本.倒计时 || []" :key="t.名" class="dj-row">
               <b>{{ t.名 }}</b>
               <span class="dj-tag" :class="{ warn: t.可见性 === '暗钟' }">{{ t.可见性 }}</span>
@@ -879,8 +889,8 @@
           </div>
 
           <!-- 认知错位 / 因果债 / 隐秘暴露 -->
-          <div class="dj-card">
-            <div class="dj-card-h">误解 · 因果债 · 秘密暴露<span class="k">· 内生张力三账</span></div>
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('三账') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('三账')" @click="切展开('三账')" @keydown.enter.prevent="切展开('三账')" @keydown.space.prevent="切展开('三账')">误解 · 因果债 · 秘密暴露<span class="k">内生张力三账</span></div>
             <template v-if="(账本.认知错位 || []).length">
               <p class="dj-muted"><b>认知错位</b></p>
               <div v-for="c in 账本.认知错位 || []" :key="c.谁 + '::' + c.事项" class="dj-row">
@@ -1055,8 +1065,8 @@
           </div>
 
           <!-- 阶段 A: 记忆审计(只读) —— 让"这一轮到底读了哪些 AM、有没有缺失"可回看 -->
-          <div class="dj-card">
-            <div class="dj-card-h">记忆审计（最近一轮）</div>
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('记忆审计') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('记忆审计')" @click="切展开('记忆审计')" @keydown.enter.prevent="切展开('记忆审计')" @keydown.space.prevent="切展开('记忆审计')">记忆审计<span class="k">最近一轮读了哪些 AM</span></div>
             <template v-if="账本.记忆审计">
               <p class="dj-p">
                 请求 {{ 账本.记忆审计.请求条数 }} 条 · 完整读到 {{ 账本.记忆审计.读到条数 }} 条 · 索引 {{ 账本.记忆审计.索引条数 }} 条 ·
@@ -1082,8 +1092,8 @@
           </div>
 
           <!-- 账本备份（导出 / 导入 JSON，不带敏感密钥） -->
-          <div class="dj-card">
-            <div class="dj-card-h">账本备份<span class="k">· 导出 / 导入当前聊天账本与书纲</span></div>
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('备份') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('备份')" @click="切展开('备份')" @keydown.enter.prevent="切展开('备份')" @keydown.space.prevent="切展开('备份')">账本备份<span class="k">导出 / 导入当前聊天账本与书纲</span></div>
             <div class="dj-actions">
               <button class="dj-btn" @click="导出账本">复制账本 JSON</button>
               <button class="dj-btn" @click="切展开('导入账本')">{{ 展开集.includes('导入账本') ? '收起导入' : '导入账本 JSON' }}</button>
@@ -1174,10 +1184,10 @@
             </div>
           </div>
 
-          <div class="dj-card">
-            <div class="dj-card-h">
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('引擎调用') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('引擎调用')" @click="切展开('引擎调用')" @keydown.enter.prevent="切展开('引擎调用')" @keydown.space.prevent="切展开('引擎调用')">
               最近一次引擎调用
-              <button class="dj-mini" @click="复制报错">复制报错发给助手</button>
+              <button class="dj-mini" @click.stop="复制报错">复制报错发给助手</button>
             </div>
             <p v-if="!debug" class="dj-empty"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16h.01" /></svg>暂无记录</p>
             <template v-else>
@@ -1210,9 +1220,9 @@
               </template>
             </template>
           </div>
-          <div class="dj-card">
-            <div class="dj-card-h">控制台
-              <button class="dj-mini" @click="consoleStore.clear()">清空</button>
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('控制台') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('控制台')" @click="切展开('控制台')" @keydown.enter.prevent="切展开('控制台')" @keydown.space.prevent="切展开('控制台')">控制台
+              <button class="dj-mini" @click.stop="consoleStore.clear()">清空</button>
             </div>
             <pre class="dj-pre dj-console">{{ 控制台文本 }}</pre>
           </div>
@@ -1327,8 +1337,8 @@
             </p>
           </div>
 
-          <div class="dj-card">
-            <div class="dj-card-h">接口</div>
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('接口') }">
+            <div role="button" tabindex="0" :aria-expanded="展开集.includes('接口')" @click="切展开('接口')" @keydown.enter.prevent="切展开('接口')" @keydown.space.prevent="切展开('接口')" class="dj-card-h">接口<span class="k">任何 OpenAI 兼容服务</span></div>
             <!-- 多套接口预设：切模型/中转站时一键保存、切换、删除 -->
             <div class="dj-ctl-field">
               <span class="dj-ctl-lab">接口预设<span class="dj-ctl-readout">{{ 预设名列表.length ? `${预设名列表.length} 套已存` : '暂无预设' }}</span></span>
@@ -1425,8 +1435,8 @@
             <p class="dj-hint">最大输出Token：推理模型需要较大值（回退值 ≥16384）。实测你的端点接受 60000，不要调到 4096 —— 思维链会把小预算吃光、正文返空。常规记账/对账轮用「对账温度」（默认 0.2），写书纲/开新章自动切到「创作温度」（默认 0.8）。</p>
           </div>
 
-          <div class="dj-card">
-            <div class="dj-card-h">基础</div>
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('基础') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('基础')" @click="切展开('基础')" @keydown.enter.prevent="切展开('基础')" @keydown.space.prevent="切展开('基础')">基础<span class="k">自动接管 · 更新频率 · 提示条档位</span></div>
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.自动接管" :aria-checked="!!设置.导演.自动接管" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>自动接管(生成前注入本幕指令)</label>
             <!-- 平静模式(2026-11-08): 与"自动接管"是两件事 —— 那个是完全撒手, 这个是还在记账但不发话。
                  2026-11-11: 开关要**当场**同步世界书里的「编剧备忘」+ 重注指令 —— 备忘本来是"推进成功/切聊天"
@@ -1543,8 +1553,8 @@
             </div>
           </div>
 
-          <div class="dj-card">
-            <div class="dj-card-h">导演记忆（支持无 ACU 独立运行）</div>
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('导演记忆') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('导演记忆')" @click="切展开('导演记忆')" @keydown.enter.prevent="切展开('导演记忆')" @keydown.space.prevent="切展开('导演记忆')">导演记忆<span class="k">支持无 ACU 独立运行</span></div>
             <div class="dj-ctl-field">
               <span class="dj-ctl-lab">记忆来源<span class="dj-ctl-readout">{{ 设置.导演.记忆来源 }}</span></span>
               <div class="dj-ctl-dd">
@@ -1709,8 +1719,8 @@
             </template>
           </div>
 
-          <div class="dj-card">
-            <div class="dj-card-h">提示词</div>
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('提示词') }">
+            <div class="dj-card-h" role="button" tabindex="0" :aria-expanded="展开集.includes('提示词')" @click="切展开('提示词')" @keydown.enter.prevent="切展开('提示词')" @keydown.space.prevent="切展开('提示词')">提示词<span class="k">开关与标签过滤</span></div>
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.预填充" :aria-checked="!!设置.导演.预填充" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>预填充</label>
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.读取世界书" :aria-checked="!!设置.导演.读取世界书" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>引擎读世界书</label>
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.读取全局世界书" :aria-checked="!!设置.导演.读取全局世界书" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>包含全局世界书</label>
@@ -1777,14 +1787,14 @@ import { 提交账本变更 } from './账本变更';
 import { 计算运行状态, 球悬停文案 } from './球状态';
 import { 显示气泡, 藏气泡 } from './球气泡';
 import { setToastAnchor, setToastColors, setToastSuppressed, 设提示档位, 提示档列表, toastError, toastSuccess, toastWarning } from './toast';
-import { 重新推进 } from './update';
+import { 重新推进, 中止导演推进 } from './update';
 import { remove本幕指令, renew本幕指令, sync编剧备忘, 平静前指令作废, 台上文本 } from './注入';
 import { 列出导演条目, 清空导演条目 } from './世界书落点';
 import { 使用面板机制 } from '../共用/面板机制';
 // 列表类设置的文本 → 名单: 三家统一按换行切(逗号/顿号不再当分隔符)
 import { 解析名单 } from '../共用/世界书排除';
 import { 伏笔状态列表, 冲突阶段列表, 弧线阶段列表, 偏离度列表, 记忆来源列表, 节拍列表, 类型列表, 裂缝阶段列表, 两难状态列表, 倒计时状态列表, 错位状态列表, 因果债状态列表, 暴露阶段列表, 诱惑状态列表, 局势退路状态列表, type 伏笔状态, type 冲突阶段, type 死亡抉择, type 判据, type 伏笔, type 证据引用, type 章义务, type 裂缝阶段, type 两难状态, type 倒计时状态, type 错位状态, type 因果债状态, type 暴露阶段, type 诱惑状态, type 局势退路状态 } from './schema';
-import { 解析记忆接口配置, 读记忆运行状态, 重置记忆失败状态, 手动补压区间内置记忆, 停止手动补压, type 记忆运行状态, type 补压进度 } from './导演记忆';
+import { 解析记忆接口配置, 读记忆运行状态, 重置记忆失败状态, 中止内置记忆压缩, 手动补压区间内置记忆, 停止手动补压, type 记忆运行状态, type 补压进度 } from './导演记忆';
 import { 读向量运行状态, 重置向量失败状态, 读向量缓存条数, 清空向量缓存, type 向量运行状态 } from './记忆向量';
 import { 判定达成 } from './章契约';
 import { 导出账本备份文本, 解析账本备份文本 } from './数据备份';
@@ -1913,6 +1923,10 @@ const 命令 = 建导演命令({
       .catch(error => console.warn('[剧情导演] 删除世界书条目失败:', error));
   },
   撤本幕指令: remove本幕指令,
+  中止运行中: () => {
+    中止导演推进('总开关已关闭');
+    中止内置记忆压缩('总开关已关闭');
+  },
   重注本幕: 暂停 => renew本幕指令(账本.value, 设置.value, 暂停),
   清空并重载: () => {
     clearAllData();
@@ -3076,7 +3090,7 @@ function 执行导入账本() {
   };
   stateStore.data = 新账;
   const 落盘成功 = 提交账本变更(stateStore.data, 设置.value, {
-    重写备忘: 设置.value.导演.注入世界书条目,
+    重写备忘: !!设置.value.启用导演 && 设置.value.导演.注入世界书条目,
     重注本幕: !!死亡待决.value,
   });
   if (!落盘成功) {

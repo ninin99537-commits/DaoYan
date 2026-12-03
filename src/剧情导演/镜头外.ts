@@ -12,6 +12,7 @@ import type { 导演账本, 角色命运 } from './schema';
 import { 离场命运状态 } from './schema';
 import { 取命运, 证据统计 } from './证据链';
 import { 取不知情说法, type 不知情表 } from './知情';
+import { 推导角色定位, 是过客角色 } from './账本数据';
 
 /** 低频节流: 同一个 NPC 至少隔这么多幕才被推进一次 */
 export const 镜头外间隔幕数 = 5;
@@ -54,10 +55,11 @@ export interface 镜头外输入 {
 export function 挑镜头外候选(输入: 镜头外输入): 镜头外候选[] {
   const { 账本, 当前幕 } = 输入;
   const 在场 = new Set((输入.在场 ?? []).map(名 => String(名 ?? '').trim()).filter(Boolean));
-  const 候选: { 项: 镜头外候选; 离场: boolean; 久: number }[] = [];
+  const 候选: { 项: 镜头外候选; 定位权重: number; 离场: boolean; 久: number }[] = [];
   for (const 命 of 账本.角色命运 ?? []) {
     const id = String(命.角色ID ?? '').trim();
     if (!id) continue;
+    if (是过客角色(命, 账本)) continue; // B2: 纯过客/一次性路人绝不触发镜头外推进
     if (命.状态 === '死亡') continue; // ① 死者不能行动(回忆/记录/幻觉属显式例外, 不走这条线)
     if (在场.has(id)) continue; // ④ 在场者由本幕指令处理
     const 目标 = [...(命.独立目标 ?? []), ...(命.未竟计划 ?? [])].filter(x => String(x ?? '').trim() !== '');
@@ -65,6 +67,7 @@ export function 挑镜头外候选(输入: 镜头外输入): 镜头外候选[] {
     const 上次幕 = Number(命.最后推进幕) || 0; // ③ **幕计数**, 不是楼层号
     const 久 = Math.max(0, 当前幕 - 上次幕);
     if (上次幕 > 0 && 久 < 镜头外间隔幕数) continue;
+    const 定位权重 = 推导角色定位(命, 账本) === '核心' ? 0 : 1;
     const 离场 = 离场命运状态.includes(命.状态);
     const 约束: string[] = [];
     if (离场) 约束.push(`处于「${命.状态}」: 只能在别处行动, 不能无回归事件出现在主角场景`);
@@ -82,12 +85,13 @@ export function 挑镜头外候选(输入: 镜头外输入): 镜头外候选[] {
         约束,
         位置,
       },
+      定位权重,
       离场,
       久,
     });
   }
-  // 离场者优先, 其次"最久没动"的
-  候选.sort((a, b) => (a.离场 === b.离场 ? b.久 - a.久 : a.离场 ? -1 : 1));
+  // 核心优先于配角, 同层级内离场者优先, 其次"最久没动"的
+  候选.sort((a, b) => a.定位权重 - b.定位权重 || (a.离场 === b.离场 ? b.久 - a.久 : a.离场 ? -1 : 1));
   return 候选.slice(0, 单次镜头外上限).map(项 => 项.项);
 }
 

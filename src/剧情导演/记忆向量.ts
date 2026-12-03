@@ -11,6 +11,7 @@
 import { fetchEmbeddings, 构造向量端点 } from './api';
 import type { EmbeddingApiConfig, Settings, 导演账本, 导演记忆条 } from './schema';
 import { 归一引用 } from './记忆检索';
+import { 推导角色定位 } from './账本数据';
 
 /** 喂给导演的索引目录展示上限（与 ACU 蓝灯 250 条同口径） */
 export const 动态目录上限 = 250;
@@ -30,6 +31,8 @@ export interface 动态召回查询 {
   查询文本: string;
   /** 当前在场或活跃的角色名列表（与 DM.涉及角色 做精确命中加权） */
   活跃角色?: string[];
+  /** 按角色定位分档的精确命中权重（核心 6.0 / 配角 3.5；未提供时沿用 活跃角色 默认 6.0） */
+  角色权重?: Record<string, number>;
   /** 账本中已登记的 DM 引用（若落在早期池中，优先保底进目录） */
   必含编码?: Iterable<string>;
 }
@@ -142,9 +145,20 @@ export function 本地相关性打分(早期列表: 导演记忆条[], 查询: �
   const 结果 = new Map<string, number>();
   if (早期列表.length === 0) return 结果;
 
-  const 活跃角色集 = new Set(
-    (查询.活跃角色 ?? []).map(x => String(x ?? '').trim()).filter(x => x.length >= 2),
-  );
+  const 角色权重表 = new Map<string, number>();
+  if (查询.角色权重) {
+    for (const [原始名, 原始权] of Object.entries(查询.角色权重)) {
+      const 名 = String(原始名 ?? '').trim();
+      const 权 = Number(原始权);
+      if (名.length >= 2 && Number.isFinite(权) && 权 > 0) {
+        角色权重表.set(名, 权);
+      }
+    }
+  }
+  const 活跃角色集 = new Set<string>([
+    ...(查询.活跃角色 ?? []).map(x => String(x ?? '').trim()).filter(x => x.length >= 2),
+    ...角色权重表.keys(),
+  ]);
   const 完整查询 = [String(查询.查询文本 ?? ''), [...活跃角色集].join(' ')].filter(Boolean).join('\n');
   const 查询词 = 混合分词(完整查询);
   const 文档词列表 = 早期列表.map(条 => 混合分词(记忆检索文本(条)));
@@ -153,17 +167,20 @@ export function 本地相关性打分(早期列表: 导演记忆条[], 查询: �
   for (let i = 0; i < 早期列表.length; i++) {
     const 条 = 早期列表[i];
     let 分 = bm25s[i] ?? 0;
-    // 涉及角色精确命中加权（直接出现在活跃角色集或本轮查询正文里）
-    let 角色命中数 = 0;
+    // 涉及角色精确命中加权（优先按 角色权重 表分档赋权；未指定时命中活跃角色或查询正文按 6.0 计，最多取前 3 名）
+    const 命中权重们: number[] = [];
     for (const 角色 of 条.涉及角色 ?? []) {
       const 名 = String(角色 ?? '').trim();
       if (名.length < 2) continue;
-      if (活跃角色集.has(名) || 完整查询.includes(名)) {
-        角色命中数 += 1;
+      if (角色权重表.has(名)) {
+        命中权重们.push(角色权重表.get(名)!);
+      } else if (活跃角色集.has(名) || 完整查询.includes(名)) {
+        命中权重们.push(6.0);
       }
     }
-    if (角色命中数 > 0) {
-      分 += Math.min(3, 角色命中数) * 6.0;
+    if (命中权重们.length > 0) {
+      命中权重们.sort((a, b) => b - a);
+      for (const 权 of 命中权重们.slice(0, 3)) 分 += 权;
     }
     结果.set(归一引用(条.编码), 分);
   }
@@ -322,15 +339,23 @@ export function 构造动态召回查询(
   必含引用?: Iterable<string>,
 ): 动态召回查询 {
   const 角色集 = new Set<string>();
-  const 加角色 = (name: unknown) => {
+  const 角色权重: Record<string, number> = {};
+  const 加角色 = (name: unknown, 权重 = 6.0) => {
     const s = String(name ?? '').trim();
-    if (s.length >= 2) 角色集.add(s);
+    if (s.length < 2 || 权重 <= 0) return;
+    角色集.add(s);
+    角色权重[s] = Math.max(角色权重[s] ?? 0, 权重);
   };
-  加角色(账本.当前视角);
-  加角色(账本.续演视角);
+  加角色(账本.当前视角, 6.0);
+  加角色(账本.续演视角, 6.0);
   for (const 命 of 账本.角色命运 ?? []) {
-    if (命.状态 !== '死亡' && 命.状态 !== '离开') 加角色(命.角色ID);
-    else if ((命.未竟计划 ?? []).some(x => String(x ?? '').trim())) 加角色(命.角色ID);
+    const 需召回 =
+      (命.状态 !== '死亡' && 命.状态 !== '离开') ||
+      (命.未竟计划 ?? []).some(x => String(x ?? '').trim());
+    if (!需召回) continue;
+    const 定位 = 推导角色定位(命, 账本);
+    if (定位 === '过客') continue;
+    加角色(命.角色ID, 定位 === '核心' ? 6.0 : 3.5);
   }
   for (const 伏 of 账本.伏笔 ?? []) {
     if (伏.状态 === '已引爆' || 伏.状态 === '已消亡') continue;
@@ -384,6 +409,7 @@ export function 构造动态召回查询(
   return {
     查询文本: 片段.filter(Boolean).join('\n').slice(0, 2400),
     活跃角色: [...角色集],
+    角色权重,
     必含编码,
   };
 }
@@ -414,7 +440,9 @@ function 建内存向量存储(): 向量存储 {
       return out;
     },
     async putBatch(items) {
-      for (const it of items) map.set(it.key, it.vector);
+      for (const it of items) {
+        if (it.vector && it.vector.length > 0) map.set(it.key, it.vector);
+      }
     },
     async count() {
       return map.size;
@@ -427,10 +455,17 @@ function 建内存向量存储(): 向量存储 {
 
 function 建IndexedDB向量存储(): 向量存储 {
   let dbPromise: Promise<IDBDatabase> | null = null;
+  const 降级存储 = 建内存向量存储();
+  let 已告警降级 = false;
+  const 告警降级 = (err: unknown) => {
+    if (已告警降级) return;
+    已告警降级 = true;
+    console.warn('[剧情导演·记忆向量] IndexedDB 不可用，已降级使用内存向量缓存:', err);
+  };
 
   const 打开 = (): Promise<IDBDatabase> => {
     if (dbPromise) return dbPromise;
-    dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+    const p = new Promise<IDBDatabase>((resolve, reject) => {
       try {
         const idb = (globalThis as any).indexedDB as IDBFactory | undefined;
         if (!idb) {
@@ -449,70 +484,108 @@ function 建IndexedDB向量存储(): 向量存储 {
       } catch (err) {
         reject(err);
       }
+    }).catch(err => {
+      dbPromise = null;
+      throw err;
     });
-    return dbPromise;
+    dbPromise = p;
+    return p;
   };
 
   return {
     async getBatch(keys) {
       const out = new Map<string, Float32Array>();
       if (keys.length === 0) return out;
-      const db = await 打开();
-      return await new Promise<Map<string, Float32Array>>((resolve, reject) => {
-        const tx = db.transaction(IDB_STORE, 'readonly');
-        const store = tx.objectStore(IDB_STORE);
-        let pending = keys.length;
-        for (const key of keys) {
-          const req = store.get(key);
-          req.onsuccess = () => {
-            const rec = req.result;
-            if (rec?.vector) {
-              out.set(
-                key,
-                rec.vector instanceof Float32Array ? rec.vector : new Float32Array(rec.vector),
-              );
-            }
-            pending -= 1;
-            if (pending === 0) resolve(out);
-          };
-          req.onerror = () => {
-            pending -= 1;
-            if (pending === 0) resolve(out);
-          };
-        }
-        tx.onerror = () => reject(tx.error ?? new Error('读取 IndexedDB 失败'));
-      });
+      let db: IDBDatabase;
+      try {
+        db = await 打开();
+      } catch (err) {
+        告警降级(err);
+        return await 降级存储.getBatch(keys);
+      }
+      try {
+        return await new Promise<Map<string, Float32Array>>((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const store = tx.objectStore(IDB_STORE);
+          let pending = keys.length;
+          for (const key of keys) {
+            const req = store.get(key);
+            req.onsuccess = () => {
+              const rec = req.result;
+              if (rec?.vector && rec.vector.length > 0) {
+                out.set(
+                  key,
+                  rec.vector instanceof Float32Array ? rec.vector : new Float32Array(rec.vector),
+                );
+              }
+              pending -= 1;
+              if (pending === 0) resolve(out);
+            };
+            req.onerror = () => {
+              pending -= 1;
+              if (pending === 0) resolve(out);
+            };
+          }
+          tx.onerror = () => reject(tx.error ?? new Error('读取 IndexedDB 失败'));
+        });
+      } catch (err) {
+        告警降级(err);
+        return await 降级存储.getBatch(keys);
+      }
     },
     async putBatch(items) {
-      if (items.length === 0) return;
-      const db = await 打开();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(IDB_STORE, 'readwrite');
-        const store = tx.objectStore(IDB_STORE);
-        for (const it of items) {
-          store.put({ key: it.key, vector: it.vector, updatedAt: it.updatedAt });
-        }
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error ?? new Error('写入 IndexedDB 失败'));
-      });
+      const 有效 = items.filter(it => it.vector && it.vector.length > 0);
+      if (有效.length === 0) return;
+      let db: IDBDatabase;
+      try {
+        db = await 打开();
+      } catch (err) {
+        告警降级(err);
+        await 降级存储.putBatch(有效);
+        return;
+      }
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          const store = tx.objectStore(IDB_STORE);
+          for (const it of 有效) {
+            store.put({ key: it.key, vector: it.vector, updatedAt: it.updatedAt });
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error ?? new Error('写入 IndexedDB 失败'));
+        });
+      } catch (err) {
+        告警降级(err);
+        await 降级存储.putBatch(有效);
+      }
     },
     async count() {
-      const db = await 打开();
-      return await new Promise<number>((resolve, reject) => {
-        const tx = db.transaction(IDB_STORE, 'readonly');
-        const req = tx.objectStore(IDB_STORE).count();
-        req.onsuccess = () => resolve(Number(req.result) || 0);
-        req.onerror = () => reject(req.error ?? new Error('统计 IndexedDB 失败'));
-      });
+      try {
+        const db = await 打开();
+        return await new Promise<number>((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const req = tx.objectStore(IDB_STORE).count();
+          req.onsuccess = () => resolve(Number(req.result) || 0);
+          req.onerror = () => reject(req.error ?? new Error('统计 IndexedDB 失败'));
+        });
+      } catch (err) {
+        告警降级(err);
+        return await 降级存储.count();
+      }
     },
     async clear() {
-      const db = await 打开();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(IDB_STORE, 'readwrite');
-        tx.objectStore(IDB_STORE).clear();
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error ?? new Error('清空 IndexedDB 失败'));
-      });
+      await 降级存储.clear();
+      try {
+        const db = await 打开();
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error ?? new Error('清空 IndexedDB 失败'));
+        });
+      } catch (err) {
+        告警降级(err);
+      }
     },
   };
 }
@@ -564,6 +637,26 @@ let 向量连败次数 = 0;
 let 向量冷却截止 = 0;
 let 向量最后错误 = '';
 let 向量补算进行中 = false;
+let 当前补算控制器: AbortController | null = null;
+
+function 清零向量失败计数(): void {
+  向量连败次数 = 0;
+  向量冷却截止 = 0;
+  向量最后错误 = '';
+}
+
+/** 中止当前在途的后台记忆向量补算（切聊天 / 重置向量状态时调用，平稳退出不计失败熔断） */
+export function 中止向量补算(原因 = '已取消'): void {
+  if (当前补算控制器) {
+    try {
+      当前补算控制器.abort();
+      console.info(`[剧情导演·记忆向量] 已中止在途向量补算（${原因}）`);
+    } catch {
+      // 忽略
+    }
+    当前补算控制器 = null;
+  }
+}
 
 export interface 向量运行状态 {
   连续失败: number;
@@ -585,9 +678,8 @@ export function 读向量运行状态(现在 = Date.now()): 向量运行状态 {
 }
 
 export function 重置向量失败状态(): void {
-  向量连败次数 = 0;
-  向量冷却截止 = 0;
-  向量最后错误 = '';
+  中止向量补算('重置向量状态');
+  清零向量失败计数();
 }
 
 function 记向量失败(原因: string): void {
@@ -608,6 +700,7 @@ export function 向量接口已启用(设置: Pick<Settings, '向量接口'>): b
 export type 向量请求器 = (
   texts: string[],
   config: Pick<EmbeddingApiConfig, '地址' | '密钥' | '模型' | '超时毫秒'>,
+  options?: { signal?: AbortSignal },
 ) => Promise<number[][]>;
 
 /**
@@ -616,17 +709,20 @@ export type 向量请求器 = (
 export async function 后台补算记忆向量(
   条目们: 导演记忆条[],
   配置: EmbeddingApiConfig,
-  选项: { 请求器?: 向量请求器; 放宽上限?: boolean } = {},
+  选项: { 请求器?: 向量请求器; 放宽上限?: boolean; 忽略失败计数?: boolean } = {},
 ): Promise<number> {
   if (!配置?.启用 || !构造向量端点(配置.地址) || !String(配置.模型 ?? '').trim()) return 0;
   if (向量补算进行中 || 读向量运行状态().冷却中 || 条目们.length === 0) return 0;
 
+  const controller = new AbortController();
+  当前补算控制器 = controller;
   向量补算进行中 = true;
   let 新增数 = 0;
   try {
     const store = 取向量存储();
     const 键们 = 条目们.map(条 => 向量缓存键(配置.模型, 条));
     const 已有 = await store.getBatch(键们);
+    if (controller.signal.aborted) return 0;
     const 缺失: { 条: 导演记忆条; key: string }[] = [];
     for (let i = 0; i < 条目们.length; i++) {
       if (!已有.has(键们[i])) 缺失.push({ 条: 条目们[i], key: 键们[i] });
@@ -635,27 +731,42 @@ export async function 后台补算记忆向量(
 
     // 自动补算单轮最多补 单轮补算上限 条防限流；手动历史补压传 放宽上限=true 时按批全量补齐
     const 本轮待补 = 选项.放宽上限 ? 缺失 : 缺失.slice(-单轮补算上限);
-    const 请求 = 选项.请求器 ?? ((texts, cfg) => fetchEmbeddings(texts, cfg, { 超时覆盖毫秒: Math.max(Number(cfg.超时毫秒) || 15000, 25000) }));
+    const 请求 =
+      选项.请求器 ??
+      ((texts, cfg, reqOpts) =>
+        fetchEmbeddings(texts, cfg, {
+          超时覆盖毫秒: Math.max(Number(cfg.超时毫秒) || 15000, 25000),
+          signal: reqOpts?.signal,
+        }));
 
     for (let i = 0; i < 本轮待补.length; i += 向量批大小) {
-      if (读向量运行状态().冷却中) break;
+      if (controller.signal.aborted || 读向量运行状态().冷却中) break;
       const 批 = 本轮待补.slice(i, i + 向量批大小);
       const texts = 批.map(x => 记忆检索文本(x.条));
       try {
-        const vecs = await 请求(texts, 配置);
+        const vecs = await 请求(texts, 配置, { signal: controller.signal });
+        if (controller.signal.aborted) break;
         const now = Date.now();
-        await store.putBatch(
-          批.map((item, idx) => ({
-            key: item.key,
-            vector: Float32Array.from(vecs[idx] ?? []),
+        const 有效项们: { key: string; vector: Float32Array; updatedAt: number }[] = [];
+        for (let idx = 0; idx < 批.length; idx++) {
+          const 原始向量 = Array.isArray(vecs) ? vecs[idx] : undefined;
+          if (!Array.isArray(原始向量) || 原始向量.length === 0) continue;
+          有效项们.push({
+            key: 批[idx].key,
+            vector: Float32Array.from(原始向量),
             updatedAt: now,
-          })),
-        );
-        重置向量失败状态();
-        新增数 += 批.length;
+          });
+        }
+        if (有效项们.length === 0) {
+          throw new Error('向量接口未返回有效向量');
+        }
+        await store.putBatch(有效项们);
+        清零向量失败计数();
+        新增数 += 有效项们.length;
       } catch (error) {
+        if (controller.signal.aborted) break;
         const msg = error instanceof Error ? error.message : String(error);
-        记向量失败(msg);
+        if (!选项.忽略失败计数) 记向量失败(msg);
         console.warn(`[剧情导演·记忆向量] 后台补算失败（已自动保留 BM25 兜底）:`, msg);
         break;
       }
@@ -668,6 +779,7 @@ export async function 后台补算记忆向量(
     console.warn('[剧情导演·记忆向量] 读取/写入向量缓存失败:', error);
     return 新增数;
   } finally {
+    if (当前补算控制器 === controller) 当前补算控制器 = null;
     向量补算进行中 = false;
   }
 }
@@ -699,16 +811,19 @@ export async function 计算早期向量相似度(
     for (let i = 0; i < 早期列表.length; i++) {
       if (!已缓存.has(键们[i])) 缺失条目.push(早期列表[i]);
     }
-    // 有未向量化的老条目 → 后台静默补算，本轮不等它
+    // 有未向量化的老条目 → 后台静默补算，本轮不等它（若本轮还会发查询向量请求，顺带补算不重复累加熔断计数）
     if (缺失条目.length > 0) {
-      void 后台补算记忆向量(缺失条目, 配置, 选项);
+      void 后台补算记忆向量(缺失条目, 配置, { ...选项, 忽略失败计数: 已缓存.size > 0 });
     }
     if (已缓存.size === 0) return 空;
 
     const 请求 = 选项.请求器 ?? ((texts, cfg) => fetchEmbeddings(texts, cfg));
     const [queryVecRaw] = await 请求([String(查询文本).slice(0, 2000)], 配置);
+    if (!Array.isArray(queryVecRaw) || queryVecRaw.length === 0) {
+      throw new Error('查询向量返回为空');
+    }
     const queryVec = Float32Array.from(queryVecRaw);
-    重置向量失败状态();
+    清零向量失败计数();
 
     const 分表 = new Map<string, number>();
     for (let i = 0; i < 早期列表.length; i++) {

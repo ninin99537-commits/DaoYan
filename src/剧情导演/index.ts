@@ -4,11 +4,11 @@ import { getSettings, 旧版残留键, 清掉旧版残留键, 迁移故事类型
 import { 清空导演条目 } from './世界书落点';
 import { captureConsole, useDeathStore, useDebugStore, useStateStore, 读离线状态 } from './state';
 import { 熔断可放行, 熔断冷却毫秒, 裁剪聊天内置记忆, 读玩家纸条 } from './运行状态';
-import { updateDirector } from './update';
-import { 中止内置记忆压缩, 重置记忆失败状态 } from './导演记忆';
+import { updateDirector, 中止导演推进 } from './update';
+import { 中止内置记忆压缩, 重置记忆失败状态, 裁剪待合并内置记忆 } from './导演记忆';
 import { 重置向量失败状态 } from './记忆向量';
 import { remove本幕指令, renew本幕指令, sync编剧备忘, sync本幕指令, 应注入的指令文本 } from './注入';
-import { 执行事前校准 } from './事前校准';
+import { 执行事前校准, 中止事前校准 } from './事前校准';
 import { 导演正在酒馆转发 } from './api';
 import { toastInfo, toastWarning, 设提示档位 } from './toast';
 /** 2026-11-13 A 案: "疑似旧条目"只提示一次 —— 每次启动都弹等于噪音 */
@@ -23,7 +23,7 @@ import './悬浮球界面';
  * 为什么要有: "发一条消息被调用多次"这类问题, 第一件事是确认**酒馆里跑的是哪一版**。
  * 控制台第一行的 `载入构建 xxx` 就是答案; 如果它和 dist 目录里的不一样, 说明导入的是旧文件。
  */
-export const 构建标记 = 'daoyan-2026-12-03-6e08aaa4-P8w(记忆与事前校准最大token完整跟随设置不再截断4096+纯后端转发防卡死)';
+export const 构建标记 = 'daoyan-2026-12-04-7019faf8-图纸·石墨重构(面板图签格+次要块收成折叠项+扩音器球标+修订标记提示条+引出标注气泡+细节打磨)';
 
 setActivePinia(pinia);
 captureConsole();
@@ -40,6 +40,12 @@ let 已提示群聊 = false;
 /** 熔断提示也只在"刚进入暂停"时弹一次(每轮弹会训练人忽略提示条); 页面刷新后允许再弹一次 */
 let 已提示熔断 = false;
 
+/** 将内存里的死亡待决态与当前账本对齐，避免切聊天/删楼回退后沿用旧聊天的锁定态 */
+function 同步死亡待决(): void {
+  if (useStateStore().data?.待决死亡) useDeathStore().markPending();
+  else useDeathStore().settle();
+}
+
 /** 暂停注入: 群聊(首版不支持) 或 死亡抉择待定 */
 function 暂停注入(): boolean {
   try {
@@ -51,10 +57,14 @@ function 暂停注入(): boolean {
 
 /** 楼层发生过删除/切换且尚未完成重载时置脏，供生成前按需 reload（常规发送复用内存状态，省去无谓重读与克隆） */
 let 楼层待重载 = false;
+/** 上一次 depth 0 注入是否携带了【本轮即时校准】，供后续 quiet 生成剥离残留校准文本 */
+let 上次含临时校准 = false;
 
 function handleChatChanged() {
   楼层待重载 = false;
+  上次含临时校准 = false;
   useStateStore().reload();
+  同步死亡待决();
   useDebugStore().clear();
   const settings = getSettings();
   if (settings.启用导演) {
@@ -146,7 +156,9 @@ async function handleMessageReceived(message_id: number) {
 
 function refreshAfterFloorChange() {
   楼层待重载 = false;
+  上次含临时校准 = false;
   useStateStore().reload();
+  同步死亡待决();
   const settings = getSettings();
   if (!settings.启用导演) return;
   sync编剧备忘(useStateStore().data, settings.导演.注入世界书条目, settings).catch(() => {
@@ -164,6 +176,13 @@ $(() => {
       tickTimer = null;
     }
   }
+  let deleteRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  function clearPendingDeleteRefresh() {
+    if (deleteRefreshTimer) {
+      clearTimeout(deleteRefreshTimer);
+      deleteRefreshTimer = null;
+    }
+  }
   useHost().events.onMessageReceived((message_id: number) => {
     clearPendingTick();
     // 错峰防抖(2600ms，与彼方 1000ms / 烟火 1800ms 错开)，避免三家同时扫世界书造成主线程卡顿
@@ -173,23 +192,38 @@ $(() => {
     }, 2600);
   });
   useHost().events.onMessageDeleted(() => {
+    clearPendingTick();
+    clearPendingDeleteRefresh();
     楼层待重载 = true;
     中止内置记忆压缩('楼层已删除');
     try {
       const 末层 = useHost().chat.lastMessageId();
-      if (末层 >= 0) 裁剪聊天内置记忆(末层);
+      if (末层 >= 0) {
+        裁剪聊天内置记忆(末层);
+        const 当前聊ID = String(useHost().chat.currentChatId() ?? '').trim();
+        if (当前聊ID) 裁剪待合并内置记忆(当前聊ID, 末层);
+      }
     } catch {
       // 忽略
     }
-    setTimeout(refreshAfterFloorChange, 2000);
+    deleteRefreshTimer = setTimeout(() => {
+      deleteRefreshTimer = null;
+      refreshAfterFloorChange();
+    }, 2000);
   });
   useHost().events.onMessageSwiped((messageId?: number) => {
+    clearPendingTick();
+    clearPendingDeleteRefresh();
     中止内置记忆压缩('楼层已切换滑动版本');
     // P8r 边界补强：若用户删回更早楼层后对该楼原位重 roll(Swipe)，清掉覆盖该楼及之后的旧 DM，
     // 等新版本出窗后重新压缩（正常重 roll 最新楼时该楼尚未进 DM，裁剪内部检测到无变化会直接零写盘跳过）
     try {
       const 标 = typeof messageId === 'number' && Number.isFinite(messageId) ? messageId : useHost().chat.lastMessageId();
-      if (标 > 0) 裁剪聊天内置记忆(标 - 1);
+      if (标 > 0) {
+        裁剪聊天内置记忆(标 - 1);
+        const 当前聊ID = String(useHost().chat.currentChatId() ?? '').trim();
+        if (当前聊ID) 裁剪待合并内置记忆(当前聊ID, 标 - 1);
+      }
     } catch {
       // 忽略
     }
@@ -204,6 +238,10 @@ $(() => {
   useHost().events.onChatChanged((new_chat_id: string) => {
     if (lastChatId !== new_chat_id) {
       lastChatId = new_chat_id;
+      clearPendingTick();
+      clearPendingDeleteRefresh();
+      中止事前校准('已切换聊天');
+      中止导演推进('已切换聊天');
       中止内置记忆压缩('已切换聊天');
       重置记忆失败状态();
       重置向量失败状态();
@@ -225,10 +263,20 @@ $(() => {
       // 跳过 dryRun / quiet 后台生成，以及任何重入事件（防止后台 generateRaw 把自己再次拖进事前校准死循环）
       if (事前校准进行中 || 导演正在酒馆转发()) return;
       const t = String(type ?? '').trim().toLowerCase();
-      if (dryRun || t === 'quiet' || options?.quiet_prompt) return;
+      if (dryRun) return;
+      if (t === 'quiet' || options?.quiet_prompt) {
+        if (上次含临时校准) {
+          const 当前设置 = getSettings();
+          if (!当前设置.启用导演) remove本幕指令();
+          else sync本幕指令(useStateStore().data, 当前设置, 暂停注入());
+          上次含临时校准 = false;
+        }
+        return;
+      }
       const settings = getSettings();
       if (!settings.启用导演) {
         remove本幕指令();
+        上次含临时校准 = false;
         // 总开关 OFF = 零影响：世界书常驻条目也一并撤掉（否则主 AI 照样看得见账本事实）
         sync编剧备忘(useStateStore().data, false, settings).catch(error =>
           console.warn('[剧情导演] 停用时清理编剧备忘失败:', error),
@@ -250,11 +298,19 @@ $(() => {
       if (需重载) {
         楼层待重载 = false;
         store.reload();
+        同步死亡待决();
       }
       const 暂停 = 暂停注入();
       sync本幕指令(store.data, settings, 暂停);
+      上次含临时校准 = false;
 
       if (settings.导演.事前校准) {
+        let 发起聊天: string | null = null;
+        try {
+          发起聊天 = useHost().chat.currentChatId();
+        } catch {
+          发起聊天 = null;
+        }
         const 有效平静 = !!settings.导演.平静模式 || 读玩家纸条().暂缓轮数 > 0;
         const 基础指令 = 应注入的指令文本(store.data, settings, 暂停);
         事前校准进行中 = true;
@@ -274,12 +330,29 @@ $(() => {
         } finally {
           事前校准进行中 = false;
         }
+        let 当前聊天: string | null = null;
+        try {
+          当前聊天 = useHost().chat.currentChatId();
+        } catch {
+          当前聊天 = null;
+        }
+        if (发起聊天 && 当前聊天 && 当前聊天 !== 发起聊天) {
+          console.warn('[剧情导演] 事前校准期间切换了聊天，丢弃过期校准结果');
+          return;
+        }
+        const 此刻设置 = getSettings();
+        if (!此刻设置.启用导演) {
+          remove本幕指令();
+          上次含临时校准 = false;
+          return;
+        }
         if (校准.状态 === '用户中止') {
           toastInfo('已中止本次发送（事前校准已取消）', '剧情导演');
           return;
         }
-        if (校准.状态 === '已校准' && 校准.校准文本) {
-          sync本幕指令(store.data, settings, 暂停, 校准.校准文本);
+        if (校准.状态 === '已校准' && 校准.校准文本 && 此刻设置.导演.事前校准) {
+          sync本幕指令(store.data, 此刻设置, 暂停注入(), 校准.校准文本);
+          上次含临时校准 = true;
         }
       }
     } catch (error) {
@@ -298,6 +371,7 @@ $(() => {
       const hasSnapshots = Array.isArray(meta?.快照楼层) && meta.快照楼层.length > 0;
       if (hasSnapshots && !store.data.章回 && (store.data.伏笔?.length ?? 0) === 0) {
         store.reload();
+        同步死亡待决();
         console.info('[剧情导演] 聊天就绪后补读账本快照');
       }
     } catch {

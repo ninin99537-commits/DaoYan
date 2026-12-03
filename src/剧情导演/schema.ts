@@ -1070,6 +1070,10 @@ export interface 弧线 {
 export const 命运状态列表 = ['活跃', '受伤', '离开', '失踪', '死亡'] as const;
 export type 命运状态 = (typeof 命运状态列表)[number];
 
+/** 角色分级定位（B1：观察过客 → 晋升制，防止一次性路人/杂兵与核心配角同权占坑） */
+export const 角色定位列表 = ['核心', '配角', '过客'] as const;
+export type 角色定位 = (typeof 角色定位列表)[number];
+
 /** 当前关系(一方视角) */
 export interface 角色关系 {
   对方ID: string;
@@ -1096,6 +1100,8 @@ export interface 命运变迁 {
 export interface 角色命运 {
   /** 稳定 ID(姓名只是显示与别名; 改名不该换一条命) */
   角色ID: string;
+  /** 角色分级定位（可选，兼容老存档；未命中核心挂钩的低戏份新角色默认「过客」，满足条件自动晋升） */
+  定位?: 角色定位;
   状态: 命运状态;
   /** 状态证据: 当前状态是凭什么正文证据成立的 */
   状态证据: 证据引用[];

@@ -35,7 +35,7 @@ let warned疑似旧条目 = false;
 
 /** 事实层: 把编剧备忘写入可用世界书的常驻条目 */
 export async function sync编剧备忘(data: 导演账本, enabled: boolean, settings: Settings): Promise<void> {
-  const 要写 = !!enabled && 有账本事实(data) && !data?.已剧终;
+  const 要写 = !!enabled && settings?.启用导演 !== false && 有账本事实(data) && !data?.已剧终;
   try {
     const 解析 = await 解析事实层落点({ 允许新建: 要写 });
     if (解析.悬空) {
@@ -281,6 +281,10 @@ export function sync本幕指令(
   /** P8v：仅对当前这一次生成生效的临时校准附注（不写入账本；下次不传自动清掉） */
   临时校准?: string,
 ): void {
+  if (settings?.启用导演 === false) {
+    remove本幕指令();
+    return;
+  }
   const 基础 = 应注入的指令文本(data, settings, 暂停注入);
   const 校 = String(临时校准 ?? '').trim();
   const content = 基础 && 校 && 此刻台上(data, settings, 暂停注入).种类 === '下令'

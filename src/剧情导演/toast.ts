@@ -51,9 +51,9 @@ const 提示条 = 建提示条({
   配色变量: 弹窗变量,
   配色兜底: 兜底色,
   严重度色: {
-    success: '#3d9973',
-    info: '#6c82a3',
-    warning: '#c88c28',
+    success: '#f2b25c',
+    info: '#8e8b85',
+    warning: '#ef7d6c',
     error: `var(${弹窗变量.errorBorder},${兜底色.errorBorder})`,
   },
   // 锚点 x,y 是球心: 贴球定位按直径的一半让开(球心 → 球边)
@@ -63,15 +63,16 @@ const 提示条 = 建提示条({
   堆栈层序: 层序.提示条堆栈,
   // 闸门在出口处生效: 每次调用都读当前档位
   放行: type => 放行提示(当前档位, type),
-  // 剧场暗房外观：11px 圆角、克制阴影、1px 等宽边线 + 四档语义圆点（拒绝厚左彩边）
+  // 图纸 · 石墨外观：直角、克制阴影、1px 等宽边线 + 修订标记（带修订号的三角），不画左边彩条
   外观: {
-    圆角: 11,
+    圆角: 0,
     阴影: '0 10px 26px rgba(0, 0, 0, 0.22)',
     边线宽: 1,
-    内边距: '10px 14px 10px 13px',
+    内边距: '9px 12px 10px 10px',
     字体: 深色.body,
     错误整块换色: true,
     错误大标记: false,
+    修订标记: true,
     入场动画: 'djToastIn .22s cubic-bezier(.22,1,.36,1)',
     错误动画: 'djToastIn .22s cubic-bezier(.22,1,.36,1)',
     退场动画: 'djToastOut .18s ease forwards',

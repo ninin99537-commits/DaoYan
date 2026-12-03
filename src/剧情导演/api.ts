@@ -36,6 +36,8 @@ export const 直连超时 = 300_000;
 
 /** 本次页面里直连已被判"连不上"(降级成转发后不再每轮重试) */
 let 直连降级 = false;
+/** 按归一化接口地址隔离的直连降级集合（独立记忆/事前校准等覆盖配置按各自地址记忆降级，互不影响） */
+const 直连降级地址集 = new Set<string>();
 
 /** 导演自身正在调用 TavernHelper.generateRaw 的计数（用于防止 generateRaw 触发的 GENERATION_AFTER_COMMANDS 重入事前校准） */
 let 活跃酒馆转发计数 = 0;
@@ -53,6 +55,7 @@ export function 直连是否已降级(): boolean {
 /** 重新给直连一次机会(用户在设置里改地址/关掉再打开开关时调) */
 export function 重置直连降级(): void {
   直连降级 = false;
+  直连降级地址集.clear();
 }
 
 /** 直连的请求头: 有密钥才带 Authorization(部分本地网关不需要密钥) */
@@ -247,13 +250,14 @@ export async function chatCompletion(messages: ChatMessage[], options: ChatOptio
 
   // 直连(默认): 浏览器自己 POST {base}/chat/completions —— 预设/世界书/扩展都碰不到请求体。
   // 连不上(多半是 CORS)才降级: 401/400/超时是配置或上游的问题, 换条路也一样, 不该偷偷换。
-  const 走直连 = 允许直连 && (覆盖 ? true : !直连降级);
+  const 走直连 = 允许直连 && !直连降级地址集.has(base) && (覆盖 ? true : !直连降级);
   if (走直连) {
     记一次请求('直连', 提示字数, 最大token, 流式, 日志标签);
     try {
       return await 直连请求({ base, 密钥, 模型, 温度, 最大token, 流式, messages, signal: abortSignal });
     } catch (error) {
       if (abortSignal?.aborted || !是连不上(error)) throw error;
+      直连降级地址集.add(base);
       if (!覆盖) {
         直连降级 = true;
         toastWarning('直连不通（接口多半不允许浏览器跨域），本轮改走酒馆转发。想固定用转发，到设置里关掉「直连」。', '剧情导演');

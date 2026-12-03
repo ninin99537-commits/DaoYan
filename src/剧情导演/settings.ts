@@ -49,8 +49,22 @@ function invalidateReadCache() {
   globalReadTime = 0;
 }
 
+/** 模块级取消待保存定时器钩子（供 立即保存设置 / 测试重置 清理未触发的防抖写盘） */
+let 取消待保存定时器: (() => void) | null = null;
+
+function 取关键开关(settings: Settings) {
+  return {
+    启用导演: !!settings.启用导演,
+    平静模式: !!settings.导演?.平静模式,
+    事前校准: !!settings.导演?.事前校准,
+    自动接管: !!settings.导演?.自动接管,
+    注入世界书条目: !!settings.导演?.注入世界书条目,
+  };
+}
+
 /** 用例用: 清掉读取缓存 + 重置写回闸门 */
 export function resetSettingsReadCacheForTest() {
+  取消待保存定时器?.();
   invalidateReadCache();
   关闸门();
 }
@@ -114,16 +128,40 @@ function loadSettings(): Settings {
 export const useSettingsStore = defineStore('daoyan-settings', () => {
   const settings = ref<Settings>(loadSettings());
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  const 清待保存 = () => {
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+  };
+  取消待保存定时器 = 清待保存;
+  let 上次开关 = 取关键开关(settings.value);
   watch(
     settings,
     value => {
-      if (saveTimer !== null) clearTimeout(saveTimer);
+      const 当前开关 = 取关键开关(value);
+      const 关键开关变了 =
+        当前开关.启用导演 !== 上次开关.启用导演 ||
+        当前开关.平静模式 !== 上次开关.平静模式 ||
+        当前开关.事前校准 !== 上次开关.事前校准 ||
+        当前开关.自动接管 !== 上次开关.自动接管 ||
+        当前开关.注入世界书条目 !== 上次开关.注入世界书条目;
+      上次开关 = 当前开关;
+      if (关键开关变了) {
+        清待保存();
+        saveToGlobalMerged(klona(value));
+        invalidateReadCache();
+        return;
+      }
+      globalReadCache = klona(value);
+      globalReadTime = Date.now();
+      清待保存();
       saveTimer = setTimeout(() => {
         saveTimer = null;
         saveToGlobalMerged(klona(value));
       }, 300);
     },
-    { deep: true },
+    { deep: true, flush: 'sync' },
   );
   return { settings };
 });
@@ -156,6 +194,7 @@ export function 删除全局接口预设(预设名: string): boolean {
 
 /** 立即落盘设置: 「测试连接」这类"马上要用刚输入的配置"的场景(平时靠 300ms 防抖) */
 export function 立即保存设置(settings: Settings) {
+  取消待保存定时器?.();
   saveToGlobalMerged(klona(settings));
   invalidateReadCache();
 }

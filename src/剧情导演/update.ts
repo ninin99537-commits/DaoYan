@@ -23,6 +23,7 @@ import {
   读玩家纸条,
   写玩家纸条,
   消费玩家纸条,
+  读聊天内置记忆,
   写聊天内置记忆,
 } from './运行状态';
 import { 需要生成书纲, 判定已有历史上下文, 新档书纲顺延轮数, type 书纲覆盖 } from './书纲';
@@ -32,7 +33,7 @@ import { sync编剧备忘, sync本幕指令 } from './注入';
 import { toastError, toastInfo, toastSuccess, toastWarning, 设提示档位 } from './toast';
 import { 请求并校验 as 共用请求并校验 } from '../共用/模型往返';
 import { 解析导演载荷 } from './解析';
-import { 应用引擎输出 } from './账本数据';
+import { 应用引擎输出, 推导角色定位, 是过客角色 } from './账本数据';
 import { 构造本幕指令, 取命运规则 } from './引擎规则';
 import { 核验章末, 维护契约, 强制开新章, 渲染章末复盘 } from './章契约';
 import { 采集本轮输入, 最新AI回复楼层 } from './取料';
@@ -182,15 +183,28 @@ export function 决定续演视角(账本: 导演账本, 载荷: any, 当前视�
   };
   // ① 导演显式指定: 必须已知且可行动
   const 导演指定 = String(载荷?.续演视角 ?? '').trim();
-  if (导演指定 && 导演指定 !== 当前视角 && 可行动(导演指定)) return 导演指定;
+  const 指定命 = 导演指定 ? 取命(导演指定) : null;
+  if (
+    导演指定 &&
+    导演指定 !== 当前视角 &&
+    指定命 &&
+    !是过客角色(指定命, 账本) &&
+    可行动(导演指定) &&
+    (推导角色定位(指定命, 账本) === '核心' || 能承接(导演指定))
+  ) {
+    return 导演指定;
+  }
   // ② 上一轮定过的续演视角: 仍要校验它还能行动、还能承接
   const 既有 = String(账本.续演视角 ?? '').trim();
-  if (既有 && 既有 !== 当前视角 && 可行动(既有) && 能承接(既有)) return 既有;
+  const 既有命 = 既有 ? 取命(既有) : null;
+  if (既有 && 既有 !== 当前视角 && 既有命 && !是过客角色(既有命, 账本) && 可行动(既有) && 能承接(既有)) return 既有;
   // ③ 从命运册里挑"能承接未竟线"的, 未竟计划多的优先
   const 候选 = 命运
-    .filter(命 => 命.角色ID && 命.角色ID !== 当前视角 && 可行动(命.角色ID) && 能承接(命.角色ID))
+    .filter(命 => 命.角色ID && 命.角色ID !== 当前视角 && !是过客角色(命, 账本) && 可行动(命.角色ID) && 能承接(命.角色ID))
     .sort(
       (a, b) =>
+        (推导角色定位(a, 账本) === '核心' ? 0 : 1) - (推导角色定位(b, 账本) === '核心' ? 0 : 1) ||
+        (Number(b.登场场数) || 0) - (Number(a.登场场数) || 0) ||
         (b.未竟计划 ?? []).length + (b.独立目标 ?? []).length - ((a.未竟计划 ?? []).length + (a.独立目标 ?? []).length),
     );
   return 候选[0]?.角色ID ?? '';
@@ -253,12 +267,35 @@ export function 选择本轮温度(
   return { 温度: 创作, 原因: 原因列表.join('+') };
 }
 
+/** 中止在途导演推进并清理待补推排程（供关闭总开关等外部动作调用） */
+export function 中止导演推进(原因 = '总开关已关闭'): void {
+  if (补推定时器 !== null) {
+    clearTimeout(补推定时器);
+    补推定时器 = null;
+  }
+  待补推 = false;
+  if (isUpdating) {
+    console.info(`[剧情导演] 已中止在途推进（${原因}）`);
+    try {
+      useUpdatingStore().cancel();
+    } catch {
+      // 忽略
+    }
+  }
+}
+
 export async function updateDirector(force = false, 来源 = '消息'): Promise<void> {
   // D-1(2026-11-13): 一进来就把**上一轮排的补推**取消掉 —— 那次排程要么已经没意义
   // (聊天换了/又来了一次推进), 要么就是本次调用本身在跑。不 clear 的话同一聊天会连推两次。
   if (补推定时器 !== null) {
     clearTimeout(补推定时器);
     补推定时器 = null;
+  }
+  if (!getSettings().启用导演) {
+    待补推 = false;
+    if (force) toastWarning('剧情导演总开关已关闭，请先开启后再推进', '剧情导演');
+    else console.info(`[剧情导演] 总开关已关闭，已跳过本次推进（来源: ${来源}）`);
+    return;
   }
   if (isUpdating) {
     // 自动推进排队(手动按钮不排队: 用户能看到"编排中", 再点一次没有意义)
@@ -385,6 +422,11 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       },
     });
     parsed = 往返.parsed;
+    if (!getSettings().启用导演) {
+      待补推 = false;
+      console.warn('[剧情导演] 编排期间总开关已关闭, 本轮结果作废(不落盘、不注入、不压记忆)');
+      return;
+    }
     if (已换聊天(发起聊天)) {
       // 不落盘、不注入、不算失败(熔断计数不动): 结果属于另一个聊天, 写进当前聊天就是串档
       console.warn('[剧情导演] 编排期间切换了聊天, 本轮结果作废(没有写进任何聊天)');
@@ -605,7 +647,15 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
     // 阶段 A: 记忆审计 + 待读队列(本轮实际读了什么 / 下一轮还要读什么)
     账本.记忆审计 = { ...取.输入.记忆审计, 主AI召回: [...(取.输入.已召回 ?? [])] };
     // 纠偏: 只把**本轮真实索引里存在**的申请入队; 索引外申请作为可见诊断留下
-    账本.待读队列 = 更新待读队列(data.待读队列, 取.输入.已读引用, parsed, anchorFloor, 取.输入.索引项);
+    const 合法索引项 =
+      取.输入.记忆来源 === '内置记忆'
+        ? [
+            ...(取.输入.索引项 ?? []),
+            ...(账本.内置记忆 ?? []).map(条 => ({ 记忆引用: 条.编码 })),
+            ...(data.内置记忆 ?? []).map(条 => ({ 记忆引用: 条.编码 })),
+          ]
+        : 取.输入.索引项;
+    账本.待读队列 = 更新待读队列(data.待读队列, 取.输入.已读引用, parsed, anchorFloor, 合法索引项);
     // 阶段 B: 当前视角缺省时用玩家扮演的主角名补上 —— 常驻备忘要能说清"现在以谁的视角在演"
     if (!String(账本.当前视角 ?? '').trim()) {
       try {
@@ -818,8 +868,17 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
     }
 
     // P8q：落盘前非破坏读取推进期间到达的异步内置记忆，并按 anchorFloor 与 清空层 双侧裁剪，保证删楼/清空绝无残留
-    const 推进中待并 = 读取待合并内置记忆(发起聊天 ?? '', anchorFloor, Number(data.清空层) || 0);
-    const 合并后内置 = 合并内置记忆(data.内置记忆, 推进中待并, anchorFloor, Number(data.清空层) || 0);
+    let 实时末层 = anchorFloor;
+    try {
+      实时末层 = useHost().chat.lastMessageId();
+    } catch {
+      实时末层 = anchorFloor;
+    }
+    const 有效上限 = 实时末层 >= 0 ? 实时末层 : anchorFloor;
+    const 盘面内置 = 读聊天内置记忆();
+    const 记忆基线 = 盘面内置.length > 0 ? 盘面内置 : data.内置记忆;
+    const 推进中待并 = 读取待合并内置记忆(发起聊天 ?? '', 有效上限, Number(data.清空层) || 0);
+    const 合并后内置 = 合并内置记忆(记忆基线, 推进中待并, 有效上限, Number(data.清空层) || 0);
     if (合并后内置.length > 0) 账本.内置记忆 = 合并后内置;
     else delete 账本.内置记忆;
 
@@ -936,7 +995,7 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
     // 一次推进要几十秒, 期间用户完全可能切了平静模式: 用旧快照会在平静期把指令注进去,
     // 或者把「备忘」写成与开关相反的版本(那正是"备忘按住正文"的老毛病)。
     const 此刻 = getSettings();
-    if (此刻.导演.注入世界书条目) {
+    if (此刻.启用导演 && 此刻.导演.注入世界书条目) {
       sync编剧备忘(落盘.数据, true, 此刻).catch(error => console.error('[剧情导演] 同步编剧备忘失败:', error));
     }
     sync本幕指令(落盘.数据, 此刻, !!落盘.数据.待决死亡);
@@ -958,7 +1017,7 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
 
     // P8p：若本轮使用「导演内置记忆」（显式选择，或自动模式下未检测到 ACU），
     // 在推进完成后后台异步压缩滚出直读窗口的旧楼层（零串行延迟，绝不写进主 AI 世界书）
-    if (取.输入.记忆来源 === '内置记忆') {
+    if (此刻.启用导演 && 取.输入.记忆来源 === '内置记忆') {
       const 当前视角名 = String(落盘.数据.当前视角 ?? '').trim();
       void 触发异步内置记忆压缩({
         host: useHost(),
@@ -971,10 +1030,20 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
         主角名: 当前视角名 || undefined,
         正在推进: () => isUpdating,
         安全落盘: 新条 => {
+          if (!getSettings().启用导演) return false;
           const 现账 = stateStore.data;
           const 现锚 = Number(现账.锚点楼层) || 0;
-          if (现锚 < 新条.结束楼层) return false;
-          const 并后 = 合并内置记忆(现账.内置记忆, [新条], 现锚, Number(现账.清空层) || 0);
+          let 实时末层 = -1;
+          try {
+            实时末层 = useHost().chat.lastMessageId();
+          } catch {
+            实时末层 = -1;
+          }
+          if ((实时末层 >= 0 && 实时末层 < 新条.结束楼层) || 现锚 < 新条.结束楼层) return false;
+          const 有效上限 = 实时末层 >= 0 ? Math.min(现锚, 实时末层) : 现锚;
+          const 盘面内置 = 读聊天内置记忆();
+          const 基线 = 盘面内置.length > 0 ? 盘面内置 : 现账.内置记忆;
+          const 并后 = 合并内置记忆(基线, [新条], 有效上限, Number(现账.清空层) || 0);
           // P8r：内置记忆单份存聊天级变量，后台落盘无需重写楼层快照与 meta，零多余存盘卡顿
           const 成功 = 写聊天内置记忆(并后);
           if (成功) stateStore.data = { ...现账, 内置记忆: 并后 };
@@ -1019,7 +1088,7 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
     if (待补推) {
       待补推 = false;
       // 补推只在**同一个聊天**里做: 换了聊天就不替新聊天自作主张
-      if (!已换聊天(发起聊天)) {
+      if (getSettings().启用导演 && !已换聊天(发起聊天)) {
         补推定时器 = 安排补推({
           发起聊天,
           已换聊天,
@@ -1027,6 +1096,10 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
           排程: (fn, ms) => setTimeout(fn, ms),
           执行: () => {
             补推定时器 = null;
+            if (!getSettings().启用导演) {
+              console.info('[剧情导演] 补推跳过: 排程后总开关已关闭');
+              return;
+            }
             updateDirector(false, '补推(推进期间来了新回复)').catch(error => console.error('[剧情导演] 补推失败:', error));
           },
         });
@@ -1091,6 +1164,10 @@ export function 取撤销楼层(锚点楼层: number, 最新楼: number): number
 
 /** 面板「重新推进」: 这一层推过就撤了重来, 没推过就当普通推进(不碰上一轮的账) */
 export async function 重新推进(): Promise<void> {
+  if (!getSettings().启用导演) {
+    toastWarning('剧情导演总开关已关闭，请先开启后再推进', '剧情导演');
+    return;
+  }
   const data = loadData();
   const 撤 = 取撤销楼层(Number(data.锚点楼层 ?? -1), 最新AI回复楼层(useHost()));
   if (撤 >= 0) discardSnapshotAt(撤);

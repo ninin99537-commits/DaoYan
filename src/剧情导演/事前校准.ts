@@ -130,8 +130,16 @@ export function 解析事前校准接口配置(settings: Settings) {
 export type 事前校准结果 =
   | { 状态: '已校准'; 校准文本: string; 耗时毫秒: number }
   | { 状态: '放行'; 校准文本: ''; 耗时毫秒: number }
-  | { 状态: '用户中止'; 校准文本: '' }
+  | { 状态: '用户中止'; 校准文本: ''; 原因?: string }
   | { 状态: '跳过'; 校准文本: ''; 原因: string };
+
+/** 模块级活动校准取消钩子（供切聊天等外部事件立即中止在途校准请求） */
+let 取消在途校准: ((原因: string) => void) | null = null;
+
+/** 外部中止在途的事前校准请求（不触发用户中止发送闸） */
+export function 中止事前校准(原因 = '已取消'): void {
+  取消在途校准?.(原因);
+}
 
 export interface 执行事前校准参数 {
   账本: 导演账本;
@@ -149,9 +157,10 @@ export interface 执行事前校准参数 {
 
 export async function 执行事前校准(参数: 执行事前校准参数): Promise<事前校准结果> {
   const preSend = 参数.preSend;
-  // 若用户在本次发送周期的前置阶段（例如 ACU 拦截期间）已经点过停止键，直接 0ms 让位不发请求
+  // 若用户在本次发送周期的前置阶段（例如 ACU 拦截期间）已经点过停止键，直接 0ms 标中止并退出不发请求
   if (preSend?.wasStoppedDuringCurrentSend()) {
-    return { 状态: '跳过', 校准文本: '', 原因: '前置阶段已被用户中止' };
+    preSend.markSendAborted(参数.options);
+    return { 状态: '用户中止', 校准文本: '', 原因: '前置阶段已被用户中止' };
   }
   const 用户输入 = preSend ? preSend.readPendingUserInput(参数.options) : String(参数.options?.prompt ?? '');
   const 准入 = 应执行事前校准({
@@ -171,14 +180,17 @@ export async function 执行事前校准(参数: 执行事前校准参数): Prom
   const controller = new AbortController();
   let 用户主动中止 = false;
   let 超时 = false;
+  let 外部取消原因 = '';
 
   const 外部信号: AbortSignal | undefined = 参数.options?.signal;
   const onExternalAbort = () => {
+    if (外部取消原因) return;
     用户主动中止 = true;
     controller.abort();
   };
   if (外部信号) {
     if (外部信号.aborted) {
+      preSend?.markSendAborted(参数.options);
       return { 状态: '用户中止', 校准文本: '' };
     }
     外部信号.addEventListener('abort', onExternalAbort, { once: true });
@@ -186,11 +198,19 @@ export async function 执行事前校准(参数: 执行事前校准参数): Prom
 
   const restoreUi = preSend
     ? preSend.beginStopButtonUi(() => {
-        if (超时) return;
+        if (超时 || 外部取消原因) return;
         用户主动中止 = true;
         controller.abort();
       })
     : () => {};
+
+  const 本次取消 = (原因: string) => {
+    if (外部取消原因) return;
+    外部取消原因 = String(原因 ?? '').trim() || '已取消';
+    restoreUi();
+    controller.abort();
+  };
+  取消在途校准 = 本次取消;
 
   const 超时毫秒 = Math.max(2000, Number(参数.settings.导演.事前校准超时毫秒) || 8000);
   const timer = setTimeout(() => {
@@ -212,6 +232,10 @@ export async function 执行事前校准(参数: 执行事前校准参数): Prom
       标签: '剧情导演·事前校准',
       避开生成管线: true,
     });
+    if (外部取消原因) {
+      console.info(`[剧情导演·事前校准] 已外部取消（${外部取消原因}）`);
+      return { 状态: '跳过', 校准文本: '', 原因: 外部取消原因 };
+    }
     if (用户主动中止) {
       preSend?.markSendAborted(参数.options);
       return { 状态: '用户中止', 校准文本: '' };
@@ -225,6 +249,10 @@ export async function 执行事前校准(参数: 执行事前校准参数): Prom
     console.info(`[剧情导演·事前校准] 已微调（${耗时毫秒}ms）：${校准文本}`);
     return { 状态: '已校准', 校准文本, 耗时毫秒 };
   } catch (error) {
+    if (外部取消原因) {
+      console.info(`[剧情导演·事前校准] 已外部取消（${外部取消原因}）`);
+      return { 状态: '跳过', 校准文本: '', 原因: 外部取消原因 };
+    }
     if (用户主动中止) {
       preSend?.markSendAborted(参数.options);
       console.info('[剧情导演·事前校准] 用户已点击中止，取消本次发送');
@@ -234,6 +262,7 @@ export async function 执行事前校准(参数: 执行事前校准参数): Prom
     console.warn(`[剧情导演·事前校准] 异常已静默放行原指令（${原因}）`);
     return { 状态: '跳过', 校准文本: '', 原因 };
   } finally {
+    if (取消在途校准 === 本次取消) 取消在途校准 = null;
     clearTimeout(timer);
     if (外部信号) {
       try {
