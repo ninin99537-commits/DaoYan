@@ -169,6 +169,8 @@ export async function 采集本轮输入(
   书纲覆盖?: 书纲覆盖 | null,
   /** 玩家场外纸条与临时暂缓催戏（聊天变量; 由调用方读好传进来） */
   玩家纸条?: 玩家纸条 | null,
+  /** 取消信号：用户中断推进时立刻打断模板环境重试等待 */
+  signal?: AbortSignal,
 ): Promise<取料结果> {
   let playerName: string | null = null;
   let playerDesc = '';
@@ -225,6 +227,7 @@ export async function 采集本轮输入(
     ? await getActiveWorldbookText([原用户输入, reply, [...召回].join(' ')].filter(Boolean).join('\n\n'), {
         excludeNames: 设置.导演.世界书排除 ?? [],
         includeGlobal: 设置.导演.读取全局世界书,
+        signal,
       })
     : '';
   // 阶段 A: 两级记忆读取(索引目录 + 按 AM/DM 直读详细纪要/编剧事实卡；内置记忆 >250 条时基于最近正文动态召回早期记忆)

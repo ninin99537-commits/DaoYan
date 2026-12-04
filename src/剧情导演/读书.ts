@@ -13,6 +13,84 @@ import { 是索引条目, 是纪要条目, 是包裹条目, 纪要标题前缀 }
 
 const SELF_EXCLUDE_MARKS = ['【剧情导演】编剧备忘', '[剧情导演 · 编剧备忘]'];
 
+/** 模板环境初始化瞬态失败时的默认退避等待序列（毫秒）：首次 + 3 次重试，共 4 次尝试 */
+const 默认模板重试等待毫秒 = [500, 1000, 1500] as const;
+
+function 抛出取消错误(): never {
+  const error = Error('本轮已取消，中止世界书读取');
+  error.name = 'AbortError';
+  throw error;
+}
+
+async function 等或取消(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) 抛出取消错误();
+  if (!(ms > 0)) return;
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      const error = Error('本轮已取消，中止世界书读取');
+      error.name = 'AbortError';
+      reject(error);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+  if (signal?.aborted) 抛出取消错误();
+}
+
+/** 关键词命中（内置激活兜底用）：正则 key 直接 test；字符串 key 按大小写不敏感包含匹配 */
+function 关键词命中(text: string, key: unknown): boolean {
+  if (key instanceof RegExp) {
+    try {
+      return key.test(text);
+    } catch {
+      return false;
+    }
+  }
+  const 词 = String(key ?? '').trim();
+  if (!词) return false;
+  return text.toLowerCase().includes(词.toLowerCase());
+}
+
+/** 提取条目的全部绿灯关键词（兼容 getWorldbook 的 strategy.keys 与激活数据的 key） */
+function 提取关键词列表(entry: any): unknown[] {
+  const out: unknown[] = [];
+  const 追加 = (value: unknown) => {
+    if (value === undefined || value === null) return;
+    if (Array.isArray(value)) {
+      for (const item of value) 追加(item);
+    } else {
+      out.push(value);
+    }
+  };
+  追加(entry?.strategy?.keys);
+  追加(entry?.key);
+  return out;
+}
+
+/**
+ * 内置激活（兜底）：EjsTemplate 未就绪或缺少 getWorldInfoActivatedData 时使用。
+ * 收录蓝灯常驻 + 绿灯关键词命中条目，跳过禁用/空内容/向量化条目。
+ */
+async function 内置激活(name: string, scanText: string): Promise<any[]> {
+  let entries: any[];
+  try {
+    entries = (await useHost().worldbook.entries(name)) || [];
+  } catch {
+    return [];
+  }
+  return entries.filter(entry => {
+    if (!entry || entry.disable === true || entry.enabled === false || !entry.content) return false;
+    const 类型 = entry.strategy?.type;
+    if (类型 === 'vectorized') return false;
+    if (类型 === 'constant' || entry.constant === true) return true;
+    return 提取关键词列表(entry).some(key => 关键词命中(scanText, key));
+  });
+}
+
 /**
  * 2026-11-30 消除 ACU 记忆双重注入：
  * 导演已通过 `记忆读取.ts` 的两级通道（蓝灯索引 + 按 AM 直读绿灯纪要）把记忆放进【记忆证据】。
@@ -57,6 +135,10 @@ function 导演求值环境(): 求值环境 {
 export interface WorldbookReadOptions {
   excludeNames?: string[];
   includeGlobal?: boolean;
+  /** 取消信号：用户中断推进时立刻打断模板环境重试等待 */
+  signal?: AbortSignal;
+  /** 模板环境瞬态不可用时的重试退避等待序列（毫秒）；默认 `[500, 1000, 1500]` */
+  模板重试等待毫秒?: readonly number[];
 }
 
 export async function getActiveWorldbookText(scanText: string, options: WorldbookReadOptions = {}): Promise<string> {
@@ -89,10 +171,22 @@ export async function getActiveWorldbookText(scanText: string, options: Worldboo
     }
   }
   if (names.length === 0) return '';
-  const env: any = await 取EJS模板环境(环境);
-  if (!env || typeof env.getWorldInfoActivatedData !== 'function') {
-    console.warn('[剧情导演] 模板环境不可用, 跳过世界书读取');
-    return '';
+  // 首轮自动推进时外部插件可能尚未完成初始化，做短退避重试（可被 signal 立即打断）。
+  const 等待序列 = options.模板重试等待毫秒 ?? 默认模板重试等待毫秒;
+  let env: any = null;
+  for (let attempt = 0; attempt <= 等待序列.length; attempt++) {
+    if (options.signal?.aborted) 抛出取消错误();
+    env = await 取EJS模板环境(attempt === 0 ? 环境 : { ...环境, 禁用缓存: true });
+    if (env && typeof env.getWorldInfoActivatedData === 'function') {
+      if (attempt > 0) console.info(`[剧情导演] 模板环境在第 ${attempt} 次重试后就绪`);
+      break;
+    }
+    if (attempt < 等待序列.length) await 等或取消(等待序列[attempt], options.signal);
+  }
+  const 主AI可用 = Boolean(env && typeof env.getWorldInfoActivatedData === 'function');
+  const 激活环境 = 主AI可用 ? env : null;
+  if (!主AI可用) {
+    console.warn('[剧情导演] 模板环境不可用，跳过世界书读取（主 AI 激活），已改用内置激活兜底（蓝灯常驻 + 绿灯关键词）');
   }
   const activatedAll: any[] = [];
   {
@@ -102,12 +196,14 @@ export async function getActiveWorldbookText(scanText: string, options: Worldboo
       seen.add(name);
       let activated: any[];
       try {
-        activated = (await env.getWorldInfoActivatedData(name, scanText)) || [];
+        activated = 主AI可用
+          ? ((await env.getWorldInfoActivatedData(name, scanText)) || [])
+          : await 内置激活(name, scanText);
       } catch {
         continue;
       }
       for (const entry of activated) {
-        if (!entry || entry.disable || !entry.content)
+        if (!entry || entry.disable || entry.enabled === false || !entry.content)
           continue;
         if (是ACU纪要相关(entry)) {
           跳过ACU纪要数 += 1;
@@ -137,7 +233,7 @@ export async function getActiveWorldbookText(scanText: string, options: Worldboo
       }
     }
     const needsEjs = entry.content.includes('<%');
-    const text = await 求值条目文本(entry.content, ctx, needsEjs ? env : null, label);
+    const text = await 求值条目文本(entry.content, ctx, needsEjs ? 激活环境 : null, label);
     if (!text.trim()) continue;
     lines.push(text);
   }

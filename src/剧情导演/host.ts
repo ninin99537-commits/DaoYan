@@ -474,8 +474,14 @@ function createTavernHost(): Host {
       expand: text => substitudeMacros(text),
     },
     ejs: {
-      prepareContext: () => EjsTemplate.prepareContext(),
+      prepareContext: async () => {
+        if (typeof EjsTemplate === 'undefined' || typeof EjsTemplate.prepareContext !== 'function') {
+          throw Error('EjsTemplate 尚未就绪或未安装');
+        }
+        return await EjsTemplate.prepareContext();
+      },
       evaluate: async (text, env) => {
+        if (typeof EjsTemplate === 'undefined') return null;
         const 插件 = EjsTemplate as unknown as { evalTemplate?: (code: string, context?: Record<string, any>) => Promise<string> };
         const evalFn = typeof 插件.evalTemplate === 'function' ? 插件.evalTemplate
           : typeof EjsTemplate.evaltemplate === 'function' ? EjsTemplate.evaltemplate
@@ -483,7 +489,10 @@ function createTavernHost(): Host {
         if (!evalFn) return null;
         return await evalFn.call(EjsTemplate, text, env);
       },
-      syntaxError: text => EjsTemplate.getSyntaxErrorInfo(text),
+      syntaxError: async text => {
+        if (typeof EjsTemplate === 'undefined' || typeof EjsTemplate.getSyntaxErrorInfo !== 'function') return '';
+        return await EjsTemplate.getSyntaxErrorInfo(text);
+      },
     },
     acu: {
       tables: () => {

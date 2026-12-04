@@ -364,7 +364,7 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
     // P8l: 玩家场外纸条 + 临时暂缓催戏 N 轮（同样存聊天变量，不随快照回滚）
     const 书纲覆盖 = 读书纲覆盖();
     const 玩家纸条 = 读玩家纸条();
-    const 取 = await 采集本轮输入(useHost(), data, settings, force, 书纲覆盖, 玩家纸条);
+    const 取 = await 采集本轮输入(useHost(), data, settings, force, 书纲覆盖, 玩家纸条, abortSignal);
     if (!取.成功) {
       if (force) toastWarning('剧情导演: 没有可分析的AI回复(请确认已生成至少一条AI回复)', '剧情导演');
       else console.warn('[剧情导演] 未找到新的AI回复(清空后或仅剩旧楼层), 跳过本次推进');
