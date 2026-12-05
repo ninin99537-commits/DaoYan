@@ -6,6 +6,7 @@
       :class="{ open: panelOpen }"
       :style="orbStyle"
       :data-态="球状态"
+      :data-反馈="球反馈"
       :aria-label="球悬停"
       role="button"
       :aria-expanded="panelOpen"
@@ -92,8 +93,10 @@
               <b>{{ 状态条.标题 }}</b>
               <button v-if="离线.自动暂停" class="dj-mini" @click="恢复自动接管">恢复自动接管</button>
               <button v-else-if="离线.连败次数 > 0" class="dj-mini" @click="清空离线计数">清除离线计数</button>
+              <button v-else-if="最近提示 && (最近提示.type === 'error' || 最近提示.type === 'warning')" class="dj-mini" @click="清除最近提示">知道了</button>
             </div>
             <p class="dj-p">{{ 状态条.明细 }}</p>
+            <p v-if="最近提示 && 最近提示.type === 'warning' && 状态条.级别 !== 'warn'" class="dj-hint">最近提醒：{{ 最近提示.message }}</p>
             <!-- 可观测性: 编排中给一条不确定态细进度条(面板开着的人也知道在跑) -->
             <div v-if="更新中" class="dj-progress" role="progressbar" aria-label="正在编排本幕"></div>
             <div v-if="剧终 && 待确认危险 !== '清除剧终'" class="dj-actions">
@@ -1486,7 +1489,7 @@
                 </ul>
               </div>
             </div>
-            <p class="dj-hint">事件用提示条、状态用悬浮球：选「关闭」只是不出声，<b>球仍会显示 编排中/出错/离线/剧终</b>。「全部」才会每轮多一条"开始推进"。</p>
+            <p class="dj-hint">全量=显示全部提示条与更新弹条；精简=仅报错弹出提示条，其余状态改在悬浮球显示；无=不弹任何提示条与更新弹条。事件用提示条、状态用悬浮球：<b>球仍会显示 编排中/出错/离线/剧终</b>。</p>
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.防剧透伏笔" :aria-checked="!!设置.导演.防剧透伏笔" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>防剧透 · 折叠未引爆伏笔</label>
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.防剧透章回" :aria-checked="!!设置.导演.防剧透章回" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>防剧透 · 折叠章回计划</label>
             <p class="dj-hint">两项各自独立；折叠只发生在面板显示层（账本与发给引擎的内容一条不少）。<b>点被折叠的那一行可临时揭示</b>，再点收回；切页签/刷新即全部收回，不写盘。</p>
@@ -1786,7 +1789,7 @@ import { 是终态 } from './字段表';
 import { 提交账本变更 } from './账本变更';
 import { 计算运行状态, 球悬停文案 } from './球状态';
 import { 显示气泡, 藏气泡 } from './球气泡';
-import { setToastAnchor, setToastColors, setToastSuppressed, 设提示档位, 提示档列表, toastError, toastSuccess, toastWarning } from './toast';
+import { setToastAnchor, setToastColors, setToastSuppressed, 设提示档位, 提示档列表, 订阅提示条状态, toastError, toastSuccess, toastWarning } from './toast';
 import { 重新推进, 中止导演推进 } from './update';
 import { remove本幕指令, renew本幕指令, sync编剧备忘, 平静前指令作废, 台上文本 } from './注入';
 import { 列出导演条目, 清空导演条目 } from './世界书落点';
@@ -2043,10 +2046,11 @@ watch(theme, () => {
 
 // 2026-11-13: 依赖里必须带 panelOpen —— 面板开着时这条弹条要**移除**（不是 display:none）。
 // 面板内已有「中断编排」按钮，所以隐藏弹条不会丢掉中断能力。
-watch([更新中, () => updatingStore.message, panelOpen], ([active, message, open]) => {
+// 2026-12-05: 精简/无 档下也不弹更新弹条，状态由悬浮球承担。
+watch([更新中, () => updatingStore.message, panelOpen, () => 设置.value.导演.提示条], ([active, message, open, 提示模式]) => {
   const doc = parentWin.value?.document;
   if (!doc) return;
-  if (应显示更新弹条(!!active, !!open)) {
+  if (应显示更新弹条(!!active, !!open, 提示模式)) {
     if (!弹条开始时刻) 弹条开始时刻 = Date.now();
     更新弹条El = 确保更新弹条(doc);
     const msg = 更新弹条El.querySelector('.dj-pill-msg');
@@ -2575,12 +2579,57 @@ function 张力文本(v: number): string {
  * 输入几乎相同却各算一遍 —— README v1.2 D 记的正是这两处曾经互相矛盾。
  * 现在一个结果, 两个消费者: 状态条读 级别/标题/明细, 悬浮球读 球态。
  */
+const 最近提示 = ref<{ type: 'error' | 'warning' | 'success'; message: string; title?: string; time: number } | null>(null);
+let 提示回落定时器: ReturnType<typeof setTimeout> | null = null;
+function 清提示回落() {
+  if (提示回落定时器) {
+    clearTimeout(提示回落定时器);
+    提示回落定时器 = null;
+  }
+}
+function 清除最近提示() {
+  清提示回落();
+  最近提示.value = null;
+}
+const 取消订阅提示 = 订阅提示条状态(事件 => {
+  if (!事件) {
+    清除最近提示();
+    return;
+  }
+  if (事件.type === 'error') {
+    清提示回落();
+    最近提示.value = { type: 'error', message: 事件.message, title: 事件.title, time: 事件.时间 };
+  } else if (事件.type === 'warning') {
+    if (最近提示.value?.type !== 'error') {
+      清提示回落();
+      最近提示.value = { type: 'warning', message: 事件.message, title: 事件.title, time: 事件.时间 };
+    }
+  } else if (事件.type === 'success') {
+    清提示回落();
+    最近提示.value = { type: 'success', message: 事件.message, title: 事件.title, time: 事件.时间 };
+    提示回落定时器 = setTimeout(() => {
+      提示回落定时器 = null;
+      if (最近提示.value?.type === 'success') 最近提示.value = null;
+    }, 2400);
+  }
+});
+watch(
+  () => 设置.value.导演.提示条,
+  档 => 设提示档位(档),
+  { immediate: true },
+);
+onUnmounted(() => {
+  取消订阅提示();
+  清提示回落();
+});
+
 const 运行状态 = computed(() =>
   计算运行状态({
     已停用: !设置.value.启用导演,
     已剧终: 剧终.value,
     自动暂停: 离线.value.自动暂停,
     连败次数: 离线.value.连败次数,
+    单次报错: 最近提示.value?.type === 'error' ? 最近提示.value.message : '',
     最后失败原因: 离线.value.最后失败原因,
     最后失败时间: 离线.value.最后失败时间,
     平静: !!设置.value.导演.平静模式 || 玩家纸条.value.暂缓轮数 > 0,
@@ -2596,11 +2645,18 @@ const 运行状态 = computed(() =>
 const 状态条 = computed(() => 运行状态.value);
 /** 悬浮球五态: 与状态条同一个结果, 不再各自算一遍 */
 const 球状态 = computed(() => 运行状态.value.球态);
+/** 待命态下的轻量叠加反馈(警告 / 刚完成), 不影响五态优先级 */
+const 球反馈 = computed(() => {
+  if (球状态.value !== '待命') return '';
+  if (最近提示.value?.type === 'warning') return 'warn';
+  if (最近提示.value?.type === 'success') return 'ok';
+  return '';
+});
 const 球悬停 = computed(() => {
   if (运行状态.value.级别 === 'stop') return '剧情导演：已停用（不调引擎、不注入）——在面板「设置」最上面打开';
   const 最后调用 = 账本.value.统计?.最后调用 ?? 0;
   return 球悬停文案(球状态.value, {
-    最后失败原因: 离线.value.最后失败原因,
+    最后失败原因: 离线.value.最后失败原因 || (最近提示.value?.type === 'error' ? 最近提示.value.message : ''),
     连败次数: 离线.value.连败次数,
     熔断阈值,
     上次节拍: 账本.value.当前指令?.节拍,

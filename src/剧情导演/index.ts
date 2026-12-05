@@ -10,7 +10,7 @@ import { 重置向量失败状态 } from './记忆向量';
 import { remove本幕指令, renew本幕指令, sync编剧备忘, sync本幕指令, 应注入的指令文本 } from './注入';
 import { 执行事前校准, 中止事前校准 } from './事前校准';
 import { 导演正在酒馆转发 } from './api';
-import { toastInfo, toastWarning, 设提示档位 } from './toast';
+import { toastInfo, toastWarning, 设提示档位, 重置提示条状态 } from './toast';
 /** 2026-11-13 A 案: "疑似旧条目"只提示一次 —— 每次启动都弹等于噪音 */
 let 已提示过疑似旧条目 = false;
 import { useHost } from './host';
@@ -23,7 +23,7 @@ import './悬浮球界面';
  * 为什么要有: "发一条消息被调用多次"这类问题, 第一件事是确认**酒馆里跑的是哪一版**。
  * 控制台第一行的 `载入构建 xxx` 就是答案; 如果它和 dist 目录里的不一样, 说明导入的是旧文件。
  */
-export const 构建标记 = 'daoyan-2026-12-04-439a16b0-世界书读取支持中断信号+模板环境瞬态失败重试';
+export const 构建标记 = 'daoyan-2026-12-05-29a0bac8-提示条三档控制与悬浮球状态视觉';
 
 setActivePinia(pinia);
 captureConsole();
@@ -63,6 +63,7 @@ let 上次含临时校准 = false;
 function handleChatChanged() {
   楼层待重载 = false;
   上次含临时校准 = false;
+  重置提示条状态();
   useStateStore().reload();
   同步死亡待决();
   useDebugStore().clear();

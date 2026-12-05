@@ -126,9 +126,28 @@ svg.dj-mark {
   color: var(--dj-seal);
   border-color: var(--dj-seal);
   border-width: 2.5px;
+  background: var(--dj-seal-soft);
 }
 .dj-orb[data-态='出错'] .dj-orb-arc {
   stroke: var(--dj-seal);
+  animation: dj-breathe 1.6s ease-in-out infinite;
+}
+.dj-orb[data-态='待命'][data-反馈='warn'] {
+  color: var(--dj-gold);
+  border-color: var(--dj-gold);
+  border-width: 2px;
+  background: var(--dj-gold-soft);
+}
+.dj-orb[data-态='待命'][data-反馈='warn'] .dj-orb-arc {
+  stroke: var(--dj-gold);
+}
+.dj-orb[data-态='待命'][data-反馈='ok'] {
+  color: var(--dj-good);
+  border-color: var(--dj-good);
+  background: var(--dj-good-soft);
+}
+.dj-orb[data-态='待命'][data-反馈='ok'] .dj-orb-arc {
+  stroke: var(--dj-good);
 }
 .dj-orb[data-态='离线'] {
   color: var(--dj-ink-faint);

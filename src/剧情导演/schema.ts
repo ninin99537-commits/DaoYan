@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { 提示档列表, 提示档默认 } from './toast';
+import { 提示档列表, 提示档默认, 迁移旧提示档 } from './toast';
 import type { 书纲 } from './书纲';
 // 2026-11-14: lodash 是 webpack externals 注入的全局（webpack.config.ts:584），不在 auto-imports 里 ——
 // 一旦把 no-undef 开成 error 就会报悬空，所以显式写出来（default 形式，与 设置.ts 一致）。
@@ -211,10 +211,10 @@ export const SettingsSchema = z
           .default(8000)
           .transform(value => Math.max(2000, Math.min(20000, Math.round(value)))),
         /**
-         * 可观测性(2026-10-07): 提示条档位(取值清单来自 toast.ts, 同一个事实源)。
-         * **事件用条、状态用球** —— 选「关闭」只是不出声, 悬浮球仍然反映 编排中/出错/离线/剧终。
+         * 可观测性: 提示条三档(全量/精简/无; 旧四档由 迁移旧提示档 无损兼容)。
+         * **事件用条、状态用球** —— 选「无」只是不出声, 悬浮球仍然反映 编排中/出错/离线/剧终。
          */
-        提示条: z.enum(提示档列表).default(提示档默认),
+        提示条: z.preprocess(迁移旧提示档, z.enum(提示档列表).default(提示档默认)),
         /** 每 N 轮主AI回复推进一次引擎(1=每轮) */
         更新频率: z.coerce
           .number()
