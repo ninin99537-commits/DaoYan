@@ -1,264 +1,55 @@
-// 剧情导演 · 平台边界(host)
-// ---------------------------------------------------------------------------
-// 本文件是**唯一**直接命名酒馆助手全局的地方(getVariables / getChatMessages / getWorldbook …)。
-// 约定(与彼方/烟火那份相同):
-// - 只在**边界**构造真实宿主: index.ts / 悬浮球界面.ts;
-// - 纯逻辑不要在内部自己 new 宿主, 否则等于把全局换个名字继续用;
-// - 优先传**值**, 能不传宿主就不传。
-// ---------------------------------------------------------------------------
-
-/** 变量表读写: 全局 / 聊天 / 楼层 / 脚本变量 */
-interface HostVars {
-  get(option: VariableOption): Record<string, any>;
-  update(updater: (vars: Record<string, any>) => Record<string, any>, option: VariableOption): Record<string, any>;
-  del(path: string, option: VariableOption): { variables: Record<string, any>; delete_occurred: boolean };
-  insertOrAssign(variables: Record<string, any>, option: VariableOption): Record<string, any>;
-  scriptId(): string;
-}
-
-/** 聊天楼层读取 */
-interface HostChat {
-  messages(range: number | string, options?: Omit<GetChatMessagesOption, 'include_swipes'> & { include_swipes?: false }): ChatMessage[];
-  lastMessageId(): number;
-  currentChatId(): string | null;
-  /** 是否群聊(群聊首版不支持: 检测到即暂停并提示) */
-  isGroupChat(): boolean;
-  /**
-   * 记忆插件存在楼层对象上的召回原文(第二轮方案 2.3): `chat[i].qrf_plot`。
-   * 字段属于记忆插件, 不是我们的契约: 读不到/不是字符串 → 返回 ''(调用方退回"全部附原文")。
-   */
-  recallPlot(messageId: number): string;
-}
-
-/**
- * 生成前监听器。**宿主会 await 它的返回值**(见下方 onGenerationAfterCommands 的说明)。
- * 参数与酒馆 `GENERATION_AFTER_COMMANDS` 一致: (type, options, dryRun)。
- */
 type GenerationAfterListener = (type: unknown, options: any, dryRun: unknown) => void | Promise<void>;
-
-/** 事件订阅 */
-interface HostEvents {
-  onMessageReceived(listener: (messageId: number) => void): EventOnReturn;
-  onMessageDeleted(listener: () => void): EventOnReturn;
-  onMessageSwiped(listener: (messageId?: number) => void): EventOnReturn;
-  onChatChanged(listener: (chatId: string) => void): EventOnReturn;
-  /**
-   * 生成前触发。**这是真正的"可等待拦截点"** —— 已实测(2026-10-28, SillyTavern release):
-   *   `public/script.js` 里是 `await eventSource.emit(GENERATION_AFTER_COMMANDS, type, options, dryRun)`,
-   *   而 `public/lib/eventemitter.js` 的 `emit` 是 async 且 `for (...) await listeners[i].apply(...)`。
-   * 所以监听器返回 Promise 时, 正文生成会等它完成再拼 prompt。
-   *
-   * 两个必须知道的边界(都来自同一处源码):
-   *   - 监听器抛错会被 emit 内部 try/catch 吞掉(只 console.error) → **抛错不能取消生成**;
-   *   - 返回值无人检查 → 也没有 `return false` 取消契约。
-   * 因此本插件只在这里做**同步的幂等重注**, 不等任何慢 API。
-   */
-  onGenerationAfterCommands(listener: GenerationAfterListener): EventOnReturn;
-  /** 注册在 GENERATION_AFTER_COMMANDS 末尾（排在 ACU 之后，便于感知 ACU 是否已被用户中止） */
-  onGenerationAfterCommandsLast?(listener: GenerationAfterListener): EventOnReturn;
-  /** 监听酒馆停止生成事件 */
-  onGenerationStopped?(listener: () => void): EventOnReturn;
-}
-
-/** P8v 事前校准专用宿主能力：只读输入 + 原生停止按钮 + ACU 兼容的中止闸（绝不改输入框、绝不污染 chat） */
-interface HostPreSend {
-  /** 只读获取本轮玩家输入文本（优先 options.prompt → #send_textarea → 末楼用户消息） */
-  readPendingUserInput(options?: any): string;
-  /** 安装 GENERATION_AFTER_COMMANDS 外层中止闸与 #mes_stop 捕获监听；返回卸载函数 */
-  installAbortGate(): () => void;
-  /** 标记当前发送由用户主动中止，触发外层 emit 抛 AbortError 退出发送 */
-  markSendAborted(options?: any): void;
-  /** 检测本次发送周期内（例如在 ACU 拦截阶段）用户是否已点过酒馆停止键 */
-  wasStoppedDuringCurrentSend(): boolean;
-  /** 等待期间显示酒馆原生红色停止按钮，点下立即触发 onStop；返回恢复函数 */
-  beginStopButtonUi(onStop: () => void): () => void;
-  /**
-   * 绕开 TavernHelper.generateRaw / Generate() 管线，直接 POST 酒馆后端 `/api/backends/chat-completions/generate` 转发。
-   * 用于 GENERATION_AFTER_COMMANDS 内的事前校准：同样走酒馆服务器无 CORS，但绝不重入 Generate() 引发死循环卡死。
-   */
-  proxyChatCompletion?(payload: Record<string, unknown>, signal?: AbortSignal): Promise<Response>;
-}
-
-/** 当前用户人设(persona): 主角设定 */
-interface HostPersona {
-  name(): string | null;
-  description(): string;
-}
-
-/** 模型调用 */
-interface HostModel {
-  list(api: { apiurl: string; key?: string }): Promise<string[]>;
-  raw(config: GenerateRawConfig): Promise<string | GenerateDetailedResult>;
-  stop(generationId: string): boolean;
-}
-
-/** 宏展开 */
-interface HostMacros {
-  expand(text: string): string;
-}
-
-/** EJS 模板环境(世界书条目里的 <% %> 靠它求值) */
-interface HostEjs {
-  prepareContext(): Promise<Record<string, any>>;
-  evaluate(text: string, env: Record<string, any>): Promise<string | null>;
-  syntaxError(text: string): Promise<string>;
-}
-
-/** 世界书读写 */
-interface HostWorldbook {
-  boundNames(): { primary: string | null; additional: string[] };
-  chatName(): string | null;
-  globalNames(): string[];
-  entries(name: string): Promise<WorldbookEntry[]>;
-  update(name: string, updater: (entries: WorldbookEntry[]) => TypeFest.PartialDeep<WorldbookEntry>[]): Promise<void>;
-  create(name: string, entries: TypeFest.PartialDeep<WorldbookEntry>[]): Promise<void>;
-  remove(name: string, predicate: (entry: WorldbookEntry) => boolean): Promise<void>;
-  /**
-   * 取/新建**聊天文件**世界书(E1 修法用): 聊天级世界书自动对当前聊天生效,
-   * **不碰用户角色卡**(角色卡的 `extensions.world` 可能指向未安装的书, 见 注入.解析事实层落点)。
-   * 不填名字则由酒馆按当前时间命名。
-   */
-  getOrCreateChat(name?: string): Promise<string>;
-}
-
-/** ACU(自动卡片更新器)的表格数据: 世界书条目里 <if cell:...> 条件靠它取数 */
-interface HostAcu {
-  tables(): any;
-}
-
-/** 提示词注入(injectPrompts): 指令层在生成前幂等重注用 */
-interface HostInject {
-  inject(prompts: InjectionPrompt[]): void;
-  uninject(ids: string[]): void;
-}
-
-interface Host {
-  vars: HostVars;
-  chat: HostChat;
-  events: HostEvents;
-  worldbook: HostWorldbook;
-  persona: HostPersona;
-  model: HostModel;
-  macros: HostMacros;
-  ejs: HostEjs;
-  acu: HostAcu;
-  inject: HostInject;
-  preSend?: HostPreSend;
-}
+interface HostVars { get(option: VariableOption): Record<string, any>; update(updater: (vars: Record<string, any>) => Record<string, any>, option: VariableOption): Record<string, any>; del(path: string, option: VariableOption): { variables: Record<string, any>; delete_occurred: boolean }; insertOrAssign(variables: Record<string, any>, option: VariableOption): Record<string, any>; scriptId(): string; }
+interface HostChat { messages(range: number | string, options?: Omit<GetChatMessagesOption, 'include_swipes'> & { include_swipes?: false }): ChatMessage[]; lastMessageId(): number; currentChatId(): string | null; isGroupChat(): boolean; recallPlot(messageId: number): string; }
+interface HostEvents { onMessageReceived(listener: (messageId: number) => void): EventOnReturn; onMessageDeleted(listener: () => void): EventOnReturn; onMessageSwiped(listener: (messageId?: number) => void): EventOnReturn; onChatChanged(listener: (chatId: string) => void): EventOnReturn; onGenerationAfterCommands(listener: GenerationAfterListener): EventOnReturn; onGenerationAfterCommandsLast?(listener: GenerationAfterListener): EventOnReturn; onGenerationStopped?(listener: () => void): EventOnReturn; }
+interface HostPreSend { readPendingUserInput(options?: any): string; installAbortGate(): () => void; markSendAborted(options?: any): void; wasStoppedDuringCurrentSend(): boolean; beginStopButtonUi(onStop: () => void): () => void; proxyChatCompletion?(payload: Record<string, unknown>, signal?: AbortSignal): Promise<Response>; }
+interface HostPersona { name(): string | null; description(): string; }
+interface HostModel { list(api: { apiurl: string; key?: string }): Promise<string[]>; raw(config: GenerateRawConfig): Promise<string | GenerateDetailedResult>; stop(generationId: string): boolean; }
+interface HostMacros { expand(text: string): string; }
+interface HostEjs { prepareContext(): Promise<Record<string, any>>; evaluate(text: string, env: Record<string, any>): Promise<string | null>; syntaxError(text: string): Promise<string>; }
+interface HostWorldbook { boundNames(): { primary: string | null; additional: string[] }; chatName(): string | null; globalNames(): string[]; entries(name: string): Promise<WorldbookEntry[]>; update(name: string, updater: (entries: WorldbookEntry[]) => TypeFest.PartialDeep<WorldbookEntry>[]): Promise<void>; create(name: string, entries: TypeFest.PartialDeep<WorldbookEntry>[]): Promise<void>; remove(name: string, predicate: (entry: WorldbookEntry) => boolean): Promise<void>; getOrCreateChat(name?: string): Promise<string>; }
+interface HostAcu { tables(): any; }
+interface HostInject { inject(prompts: InjectionPrompt[]): void; uninject(ids: string[]): void; }
+interface Host { vars: HostVars; chat: HostChat; events: HostEvents; worldbook: HostWorldbook; persona: HostPersona; model: HostModel; macros: HostMacros; ejs: HostEjs; acu: HostAcu; inject: HostInject; preSend?: HostPreSend; }
 
 const ABORT_GATE_TAG = Symbol.for('daoyan.preSendAbortGate');
-
-function getHostWindowSafe(): Window {
-  try {
-    if (window.parent && window.parent !== window && window.parent.document) return window.parent;
-  } catch {
-    // 跨域回退当前 window
-  }
-  return window;
-}
+const tryOr = <T>(fn: () => T, fallback: T): T => { try { return fn(); } catch { return fallback; } };
+const getHostWindowSafe = (): Window => tryOr(() => (window.parent && window.parent !== window && window.parent.document ? window.parent : window), window);
+const getStContext = (): any => tryOr(() => (getHostWindowSafe() as any)?.SillyTavern?.getContext?.() ?? (SillyTavern as any)?.getContext?.() ?? null, null);
 
 function createHostPreSend(): HostPreSend {
-  let stoppedDuringCurrentEmit = false;
+  let stoppedDuringCurrentEmit = false, abortCurrentEmitFallback = false;
   let activeStopHandler: (() => void) | null = null;
-  let abortCurrentEmitFallback = false;
   const abortedParams = new WeakSet<object>();
 
-  const getEventSource = (): any => {
-    try {
-      const hostWin = getHostWindowSafe() as any;
-      return hostWin?.SillyTavern?.getContext?.()?.eventSource ?? (SillyTavern as any)?.getContext?.()?.eventSource ?? null;
-    } catch {
-      return null;
-    }
-  };
-  const getGacEventType = (): string => {
-    try {
-      const hostWin = getHostWindowSafe() as any;
-      return hostWin?.SillyTavern?.getContext?.()?.eventTypes?.GENERATION_AFTER_COMMANDS
-        ?? (SillyTavern as any)?.getContext?.()?.eventTypes?.GENERATION_AFTER_COMMANDS
-        ?? 'GENERATION_AFTER_COMMANDS';
-    } catch {
-      return 'GENERATION_AFTER_COMMANDS';
-    }
-  };
-
   return {
-    readPendingUserInput(options?: any): string {
-      try {
-        if (typeof options?.prompt === 'string' && options.prompt.trim()) {
-          return options.prompt.trim();
-        }
-        const doc = getHostWindowSafe().document;
-        const ta = doc?.getElementById('send_textarea') as HTMLTextAreaElement | null;
-        if (ta && typeof ta.value === 'string' && ta.value.trim()) {
-          return ta.value.trim();
-        }
-        const hostWin = getHostWindowSafe() as any;
-        const chat = hostWin?.SillyTavern?.getContext?.()?.chat ?? (SillyTavern as any)?.getContext?.()?.chat;
-        if (Array.isArray(chat) && chat.length > 0) {
-          const last = chat[chat.length - 1];
-          if (last?.is_user && typeof last.mes === 'string' && last.mes.trim()) {
-            return last.mes.trim();
-          }
-        }
-      } catch {
-        // 忽略
-      }
-      return '';
-    },
+    readPendingUserInput: (options?: any): string => tryOr(() => {
+      if (typeof options?.prompt === 'string' && options.prompt.trim()) return options.prompt.trim();
+      const ta = getHostWindowSafe().document?.getElementById('send_textarea') as HTMLTextAreaElement | null;
+      if (ta && typeof ta.value === 'string' && ta.value.trim()) return ta.value.trim();
+      const chat = getStContext()?.chat, last = Array.isArray(chat) ? chat[chat.length - 1] : null;
+      return last?.is_user && typeof last.mes === 'string' && last.mes.trim() ? last.mes.trim() : '';
+    }, ''),
+
     installAbortGate(): () => void {
       const doc = getHostWindowSafe().document;
       const triggerStop = (event?: Event) => {
         stoppedDuringCurrentEmit = true;
-        if (activeStopHandler) {
-          if (event) {
-            try {
-              event.preventDefault();
-              event.stopPropagation();
-            } catch {
-              // 忽略
-            }
-          }
-          const fn = activeStopHandler;
-          activeStopHandler = null;
-          fn();
-        }
+        if (!activeStopHandler) return;
+        if (event) tryOr(() => { event.preventDefault(); event.stopPropagation(); }, undefined);
+        const fn = activeStopHandler; activeStopHandler = null; fn();
       };
-      const onCaptureClick = (event: Event) => {
-        const target = event.target as Element | null;
-        if (!target?.closest?.('#mes_stop')) return;
-        triggerStop(event);
-      };
-      try {
-        doc?.addEventListener('click', onCaptureClick, true);
-      } catch {
-        // 忽略
-      }
-      let stopEventHandle: EventOnReturn | null = null;
-      try {
-        stopEventHandle = eventOn(tavern_events.GENERATION_STOPPED, () => triggerStop());
-      } catch {
-        // 忽略
-      }
+      const onCaptureClick = (event: Event) => { if ((event.target as Element | null)?.closest?.('#mes_stop')) triggerStop(event); };
+      tryOr(() => doc?.addEventListener('click', onCaptureClick, true), undefined);
+      const stopEventHandle = tryOr(() => eventOn(tavern_events.GENERATION_STOPPED, () => triggerStop()), null);
 
-      const source = getEventSource();
-      const gacType = getGacEventType();
-      let unwrapped = false;
-      let originalEmit: any = null;
-      let wrappedEmit: any = null;
-      const isUserForegroundSend = (args: any[]): boolean => {
-        const type = String(args[0] ?? '').trim().toLowerCase();
-        const params = args[1];
-        const dryRun = args[2];
-        if (dryRun) return false;
-        if (type === 'quiet' || type === 'impersonate' || type === 'continue') return false;
-        if (params?.quiet_prompt || params?.automatic_trigger) return false;
-        return true;
+      const ctx = getStContext(), source = ctx?.eventSource ?? null, gacType = ctx?.eventTypes?.GENERATION_AFTER_COMMANDS ?? 'GENERATION_AFTER_COMMANDS';
+      let unwrapped = false, originalEmit: any = null, wrappedEmit: any = null;
+      const isUserForegroundSend = (args: any[]) => {
+        const type = String(args[0] ?? '').trim().toLowerCase(), params = args[1];
+        return !args[2] && type !== 'quiet' && type !== 'impersonate' && type !== 'continue' && !params?.quiet_prompt && !params?.automatic_trigger;
       };
-      const onBeforeEmit = () => {
-        stoppedDuringCurrentEmit = false;
-        abortCurrentEmitFallback = false;
-      };
+      const onBeforeEmit = () => { stoppedDuringCurrentEmit = false; abortCurrentEmitFallback = false; };
       const onCheckAbort = (params: any): boolean => {
         const shouldAbort = (params && typeof params === 'object' && abortedParams.has(params)) || abortCurrentEmitFallback;
         if (params && typeof params === 'object') abortedParams.delete(params);
@@ -266,295 +57,120 @@ function createHostPreSend(): HostPreSend {
         return shouldAbort;
       };
       if (source && typeof source.emit === 'function') {
-        // 允许叠加在 ACU 的 emit 包装之外，但同一个 source 上不重复套娃（热重载复用槽位）
         const existing = (source as any)[ABORT_GATE_TAG];
-        if (existing && typeof existing.setHooks === 'function') {
-          existing.setHooks(onBeforeEmit, onCheckAbort);
-        } else {
-          let beforeHook = onBeforeEmit;
-          let checkHook = onCheckAbort;
-          let foregroundEmitDepth = 0;
+        if (existing && typeof existing.setHooks === 'function') existing.setHooks(onBeforeEmit, onCheckAbort);
+        else {
+          let beforeHook = onBeforeEmit, checkHook = onCheckAbort, foregroundEmitDepth = 0;
           originalEmit = source.emit;
           wrappedEmit = function (this: unknown, event: string, ...args: any[]) {
-            if (event !== gacType || !isUserForegroundSend(args) || foregroundEmitDepth > 0) {
-              return originalEmit.call(this, event, ...args);
-            }
-            const params = args[1];
-            beforeHook();
-            foregroundEmitDepth++;
+            if (event !== gacType || !isUserForegroundSend(args) || foregroundEmitDepth > 0) return originalEmit.call(this, event, ...args);
+            beforeHook(); foregroundEmitDepth++;
             return (async () => {
               try {
                 const result = await originalEmit.call(this, event, ...args);
-                if (checkHook(params)) {
-                  const err = new Error('用户已中止事前校准，本次发送已取消。');
-                  err.name = 'AbortError';
-                  throw err;
-                }
+                if (checkHook(args[1])) { const err = new Error('用户已中止事前校准，本次发送已取消。'); err.name = 'AbortError'; throw err; }
                 return result;
-              } finally {
-                foregroundEmitDepth = Math.max(0, foregroundEmitDepth - 1);
-              }
+              } finally { foregroundEmitDepth = Math.max(0, foregroundEmitDepth - 1); }
             })();
           };
           source.emit = wrappedEmit;
-          (source as any)[ABORT_GATE_TAG] = {
-            setHooks(nextBefore: () => void, nextCheck: (params: any) => boolean) {
-              beforeHook = nextBefore;
-              checkHook = nextCheck;
-            },
-          };
+          (source as any)[ABORT_GATE_TAG] = { setHooks(b: () => void, c: (params: any) => boolean) { beforeHook = b; checkHook = c; } };
         }
       }
-
       return () => {
         if (unwrapped) return;
-        unwrapped = true;
-        activeStopHandler = null;
-        try {
-          doc?.removeEventListener('click', onCaptureClick, true);
-        } catch {
-          // 忽略
-        }
-        try {
-          stopEventHandle?.stop?.();
-        } catch {
-          // 忽略
-        }
-        // 若卸载时外层没被别家再包一层，则恢复原 emit；若已被包过，清掉钩子变空操作
+        unwrapped = true; activeStopHandler = null;
+        tryOr(() => doc?.removeEventListener('click', onCaptureClick, true), undefined);
+        tryOr(() => stopEventHandle?.stop?.(), undefined);
         if (source && (source as any)[ABORT_GATE_TAG]) {
-          if (originalEmit && source.emit === wrappedEmit) {
-            source.emit = originalEmit;
-            delete (source as any)[ABORT_GATE_TAG];
-          } else {
-            (source as any)[ABORT_GATE_TAG].setHooks(() => {}, () => false);
-          }
+          if (originalEmit && source.emit === wrappedEmit) { source.emit = originalEmit; delete (source as any)[ABORT_GATE_TAG]; }
+          else (source as any)[ABORT_GATE_TAG].setHooks(() => {}, () => false);
         }
       };
     },
-    markSendAborted(options?: any): void {
-      if (options && typeof options === 'object') {
-        abortedParams.add(options);
-      } else {
-        abortCurrentEmitFallback = true;
-      }
-    },
-    wasStoppedDuringCurrentSend(): boolean {
-      return stoppedDuringCurrentEmit;
-    },
+
+    markSendAborted(options?: any): void { if (options && typeof options === 'object') abortedParams.add(options); else abortCurrentEmitFallback = true; },
+    wasStoppedDuringCurrentSend: (): boolean => stoppedDuringCurrentEmit,
+
     beginStopButtonUi(onStop: () => void): () => void {
       activeStopHandler = onStop;
-      const doc = getHostWindowSafe().document;
-      const stopButton = doc?.getElementById('mes_stop') as HTMLElement | null;
+      const stopButton = getHostWindowSafe().document?.getElementById('mes_stop') as HTMLElement | null;
       const body = stopButton?.ownerDocument?.body;
-      if (!stopButton || !body) {
-        return () => {
-          if (activeStopHandler === onStop) activeStopHandler = null;
-        };
-      }
-      const prevDisplay = stopButton.style.display;
-      const prevGenerating = body.dataset.generating;
-      stopButton.style.display = 'flex';
-      body.dataset.generating = 'true';
+      if (!stopButton || !body) return () => { if (activeStopHandler === onStop) activeStopHandler = null; };
+      const prevDisplay = stopButton.style.display, prevGenerating = body.dataset.generating;
+      stopButton.style.display = 'flex'; body.dataset.generating = 'true';
       let restored = false;
       return () => {
         if (restored) return;
         restored = true;
         if (activeStopHandler === onStop) activeStopHandler = null;
-        try {
-          stopButton.style.display = prevDisplay;
-          if (prevGenerating === undefined) delete body.dataset.generating;
-          else body.dataset.generating = prevGenerating;
-        } catch {
-          // 忽略
-        }
+        tryOr(() => { stopButton.style.display = prevDisplay; if (prevGenerating === undefined) delete body.dataset.generating; else body.dataset.generating = prevGenerating; }, undefined);
       };
     },
+
     async proxyChatCompletion(payload: Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
       const hostWin = getHostWindowSafe() as any;
-      let baseHeaders: Record<string, string> = {};
-      try {
-        const h =
-          hostWin?.SillyTavern?.getContext?.()?.getRequestHeaders?.() ??
-          (SillyTavern as any)?.getContext?.()?.getRequestHeaders?.() ??
-          hostWin?.getRequestHeaders?.();
-        if (h && typeof h === 'object') baseHeaders = { ...h };
-      } catch {
-        // 忽略
-      }
+      const baseHeaders = tryOr(() => { const h = getStContext()?.getRequestHeaders?.() ?? hostWin?.getRequestHeaders?.(); return h && typeof h === 'object' ? { ...h } : {}; }, {});
       const fetchFn: typeof fetch = typeof hostWin?.fetch === 'function' ? hostWin.fetch.bind(hostWin) : fetch;
-      return await fetchFn('/api/backends/chat-completions/generate', {
-        method: 'POST',
-        headers: { ...baseHeaders, 'Content-Type': 'application/json' },
-        cache: 'no-cache',
-        body: JSON.stringify(payload),
-        signal,
-      });
+      return fetchFn('/api/backends/chat-completions/generate', { method: 'POST', headers: { ...baseHeaders, 'Content-Type': 'application/json' }, cache: 'no-cache', body: JSON.stringify(payload), signal });
     },
   };
 }
 
-/** 真实宿主: 酒馆助手全局在这里被包一层, 别处不再直接碰它们 */
 function createTavernHost(): Host {
   return {
-    vars: {
-      get: option => getVariables(option),
-      update: (updater, option) => updateVariablesWith(updater, option),
-      del: (path, option) => deleteVariable(path, option),
-      insertOrAssign: (variables, option) => insertOrAssignVariables(variables, option),
-      scriptId: () => getScriptId(),
-    },
+    vars: { get: o => getVariables(o), update: (u, o) => updateVariablesWith(u, o), del: (p, o) => deleteVariable(p, o), insertOrAssign: (v, o) => insertOrAssignVariables(v, o), scriptId: () => getScriptId() },
     chat: {
-      messages: (range, options) => getChatMessages(range, options),
-      lastMessageId: () => getLastMessageId(),
-      currentChatId: () => {
-        try {
-          return SillyTavern.getCurrentChatId();
-        } catch {
-          return null;
-        }
-      },
-      isGroupChat: () => {
-        try {
-          const context = (SillyTavern as any)?.getContext?.();
-          return !!context?.groupId;
-        } catch {
-          return false;
-        }
-      },
-      recallPlot: messageId => {
-        try {
-          const 楼 = (SillyTavern as any)?.getContext?.()?.chat?.[messageId];
-          // 记忆插件把本轮召回存在用户楼上: qrf_plot 是合并后的原文; 任务表里的字段名随版本变过
-          const 原文 = 楼?.qrf_plot ?? 楼?.qrf_plot_tasks?.plotTask_merged_recall ?? 楼?.qrf_plot_tasks?.plot_task_recall;
-          return typeof 原文 === 'string' ? 原文 : '';
-        } catch {
-          return '';
-        }
-      },
+      messages: (r, o) => getChatMessages(r, o), lastMessageId: () => getLastMessageId(),
+      currentChatId: () => tryOr(() => SillyTavern.getCurrentChatId(), null),
+      isGroupChat: () => tryOr(() => !!(SillyTavern as any)?.getContext?.()?.groupId, false),
+      recallPlot: messageId => tryOr(() => {
+        const 楼 = (SillyTavern as any)?.getContext?.()?.chat?.[messageId];
+        const 原文 = 楼?.qrf_plot ?? 楼?.qrf_plot_tasks?.plotTask_merged_recall ?? 楼?.qrf_plot_tasks?.plot_task_recall;
+        return typeof 原文 === 'string' ? 原文 : '';
+      }, ''),
     },
     events: {
-      onMessageReceived: listener => eventOn(tavern_events.MESSAGE_RECEIVED, listener),
-      onMessageDeleted: listener => eventOn(tavern_events.MESSAGE_DELETED, listener),
-      onMessageSwiped: listener => eventOn(tavern_events.MESSAGE_SWIPED, listener),
-      onChatChanged: listener => eventOn(tavern_events.CHAT_CHANGED, listener),
-      onGenerationAfterCommands: listener => eventOn(tavern_events.GENERATION_AFTER_COMMANDS, listener),
-      onGenerationAfterCommandsLast: listener => {
-        try {
-          if (typeof eventMakeLast === 'function') return eventMakeLast(tavern_events.GENERATION_AFTER_COMMANDS, listener);
-        } catch {
-          // 回退 eventOn
-        }
-        return eventOn(tavern_events.GENERATION_AFTER_COMMANDS, listener);
-      },
-      onGenerationStopped: listener => eventOn(tavern_events.GENERATION_STOPPED, listener),
+      onMessageReceived: l => eventOn(tavern_events.MESSAGE_RECEIVED, l),
+      onMessageDeleted: l => eventOn(tavern_events.MESSAGE_DELETED, l),
+      onMessageSwiped: l => eventOn(tavern_events.MESSAGE_SWIPED, l),
+      onChatChanged: l => eventOn(tavern_events.CHAT_CHANGED, l),
+      onGenerationAfterCommands: l => eventOn(tavern_events.GENERATION_AFTER_COMMANDS, l),
+      onGenerationAfterCommandsLast: l => tryOr(() => (typeof eventMakeLast === 'function' ? eventMakeLast(tavern_events.GENERATION_AFTER_COMMANDS, l) : eventOn(tavern_events.GENERATION_AFTER_COMMANDS, l)), eventOn(tavern_events.GENERATION_AFTER_COMMANDS, l)),
+      onGenerationStopped: l => eventOn(tavern_events.GENERATION_STOPPED, l),
     },
     preSend: createHostPreSend(),
-    persona: {
-      name: () => {
-        try {
-          return getCurrentPersonaName() ?? null;
-        } catch {
-          return null;
-        }
-      },
-      description: () => {
-        try {
-          return String(getPersona('current')?.description ?? '');
-        } catch {
-          return '';
-        }
-      },
-    },
-    model: {
-      list: api => getModelList(api),
-      raw: config => generateRaw(config),
-      stop: generationId => stopGenerationById(generationId),
-    },
-    macros: {
-      expand: text => substitudeMacros(text),
-    },
+    persona: { name: () => tryOr(() => getCurrentPersonaName() ?? null, null), description: () => tryOr(() => String(getPersona('current')?.description ?? ''), '') },
+    model: { list: api => getModelList(api), raw: cfg => generateRaw(cfg), stop: id => stopGenerationById(id) },
+    macros: { expand: text => substitudeMacros(text) },
     ejs: {
-      prepareContext: async () => {
-        if (typeof EjsTemplate === 'undefined' || typeof EjsTemplate.prepareContext !== 'function') {
-          throw Error('EjsTemplate 尚未就绪或未安装');
-        }
-        return await EjsTemplate.prepareContext();
-      },
+      prepareContext: async () => { if (typeof EjsTemplate === 'undefined' || typeof EjsTemplate.prepareContext !== 'function') throw Error('EjsTemplate 尚未就绪或未安装'); return EjsTemplate.prepareContext(); },
       evaluate: async (text, env) => {
         if (typeof EjsTemplate === 'undefined') return null;
         const 插件 = EjsTemplate as unknown as { evalTemplate?: (code: string, context?: Record<string, any>) => Promise<string> };
-        const evalFn = typeof 插件.evalTemplate === 'function' ? 插件.evalTemplate
-          : typeof EjsTemplate.evaltemplate === 'function' ? EjsTemplate.evaltemplate
-            : null;
-        if (!evalFn) return null;
-        return await evalFn.call(EjsTemplate, text, env);
+        const evalFn = typeof 插件.evalTemplate === 'function' ? 插件.evalTemplate : typeof EjsTemplate.evaltemplate === 'function' ? EjsTemplate.evaltemplate : null;
+        return evalFn ? evalFn.call(EjsTemplate, text, env) : null;
       },
-      syntaxError: async text => {
-        if (typeof EjsTemplate === 'undefined' || typeof EjsTemplate.getSyntaxErrorInfo !== 'function') return '';
-        return await EjsTemplate.getSyntaxErrorInfo(text);
-      },
+      syntaxError: async text => (typeof EjsTemplate === 'undefined' || typeof EjsTemplate.getSyntaxErrorInfo !== 'function' ? '' : EjsTemplate.getSyntaxErrorInfo(text)),
     },
-    acu: {
-      tables: () => {
-        try {
-          const api = (window.parent as any)?.AutoCardUpdaterAPI ?? (window as any).AutoCardUpdaterAPI;
-          return api?.exportTableAsJson?.();
-        } catch {
-          return undefined;
-        }
-      },
-    },
-    inject: {
-      inject: prompts => injectPrompts(prompts),
-      uninject: ids => uninjectPrompts(ids),
-    },
+    acu: { tables: () => tryOr(() => ((window.parent as any)?.AutoCardUpdaterAPI ?? (window as any).AutoCardUpdaterAPI)?.exportTableAsJson?.(), undefined) },
+    inject: { inject: p => injectPrompts(p), uninject: ids => uninjectPrompts(ids) },
     worldbook: {
-      boundNames: () => {
-        try {
-          const 绑定 = getCharWorldbookNames('current');
-          return { primary: 绑定?.primary ?? null, additional: [...(绑定?.additional ?? [])] };
-        } catch {
-          return { primary: null, additional: [] };
-        }
-      },
-      chatName: () => {
-        try {
-          return getChatWorldbookName('current') ?? null;
-        } catch {
-          return null;
-        }
-      },
-      globalNames: () => {
-        try {
-          return [...(getGlobalWorldbookNames() ?? [])];
-        } catch {
-          return [];
-        }
-      },
+      boundNames: () => tryOr(() => { const 绑定 = getCharWorldbookNames('current'); return { primary: 绑定?.primary ?? null, additional: [...(绑定?.additional ?? [])] }; }, { primary: null, additional: [] }),
+      chatName: () => tryOr(() => getChatWorldbookName('current') ?? null, null),
+      globalNames: () => tryOr(() => [...(getGlobalWorldbookNames() ?? [])], []),
       entries: name => getWorldbook(name),
-      update: async (name, updater) => {
-        await updateWorldbookWith(name, updater);
-      },
-      create: async (name, entries) => {
-        await createWorldbookEntries(name, entries);
-      },
-      remove: async (name, predicate) => {
-        await deleteWorldbookEntries(name, predicate);
-      },
+      update: async (name, updater) => { await updateWorldbookWith(name, updater); },
+      create: async (name, entries) => { await createWorldbookEntries(name, entries); },
+      remove: async (name, predicate) => { await deleteWorldbookEntries(name, predicate); },
       getOrCreateChat: name => getOrCreateChatWorldbook('current', name),
     },
   };
 }
 
-/** 当前宿主(被签名改不动的模块默认用它访问平台) */
 let current: Host = createTavernHost();
-function useHost(): Host {
-  return current;
-}
-/** 仅供用例: 替换平台来源 */
-function injectHostForTest(next: Partial<Host>) {
-  current = { ...current, ...next };
-}
+const useHost = (): Host => current;
+const injectHostForTest = (next: Partial<Host>) => { current = { ...current, ...next }; };
 
 export { createTavernHost, injectHostForTest, useHost };
 export type { Host, HostAcu, HostChat, HostEjs, HostEvents, HostInject, HostMacros, HostModel, HostPersona, HostPreSend, HostVars, HostWorldbook };

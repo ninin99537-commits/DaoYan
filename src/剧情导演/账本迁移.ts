@@ -1,10 +1,3 @@
-// 剧情导演 · 账本迁移: 空账本长什么样 + 旧楼层快照怎么按当前结构重建
-//
-// 为什么单独一个 module: 这是 **schema 一改最先坏的地方** —— 老账本没有 指标 / 已剧终 / 收官请求 /
-// 埋设章, 读回来必须补默认值而不是清空, 否则一次升级就把用户的账本洗白。
-// 它原先埋在 快照.ts 底部(sanitizeSnapshot + 两个规范化器), 与"怎么写楼层变量"混在一起,
-// 想测"v1.0 快照 → 当前结构"只能经 loadData 间接观察。
-// 现在它自己一个 module: 喂一份旧形状的 snapshot, 直接断言重建结果。
 import { klona } from 'klona';
 import type { 导演账本, 本幕指令, 章回, 弧线, 冲突, 伏笔, 角色命运, 角色定位, 待读项, 记忆审计, 历史档案, 代价记录 } from './schema';
 import { 节拍列表, 反转类型列表, 统计键列表, 空统计 } from './schema';
@@ -15,57 +8,15 @@ import { 规范化知情核对 } from './引擎规则';
 import { 规范化书纲 } from './书纲';
 import { DATA_VERSION } from './运行状态';
 
-/**
- * 账本顶层字段的**唯一声明处**(2026-11-12 架构深化 ①)。
- *
- * 此前同一个事实有六份名单: zod 声明、`字段表` 的键表、这份文件里 `sanitizeSnapshot` 的逐个赋值、
- * `快照.buildSnapshotPayload` 的逐个键、`prompts.引擎用账本` 的白名单、面板的显示。
- * 加一个字段(终局步/中点)要同时改六处, 漏一处就是**静默丢字段** —— 那时唯一的保险是一个
- * 用正则扫源码的用例(`daoyan-snapshot` 的 C11)。
- *
- * 现在: 每一行 = 一个字段 + **两个方向的转换**(怎么存 / 怎么读回) + 要不要发给模型。
- * 三个消费者都从这张表派生, 所以"存了没读"和"读了没存"在结构上就不可能了。
- *
- * 为什么住在 `账本迁移` 而不是新开一个文件: 它同时定义"空账本"与"旧快照怎么重建",
- * 字段的形状本来就由这两端夹出来 —— 挪走反而把"同一个字段的两种形状"拆到两个模块。
- */
 export interface 账本字段行 {
-  /** 顶层键 */
   键: keyof 导演账本 & string;
-  /** 写进楼层快照时取什么值(可以缩成该存的样子) */
   存: (账本: 导演账本) => any;
-  /**
-   * 从快照读回来怎么修。第二参是**已经填好的前面那些字段** ——
-   * 少数几行要用到(伏笔的埋设章回填要当前章号; 指标的队列计数器要现存伏笔)。
-   */
   读回: (快照: Record<string, any>, 已填: 导演账本) => any;
-  /** 要不要发给导演模型; 函数形式用于"空数组就不发"这类条件 */
   进引擎?: boolean | ((账本: 导演账本) => boolean);
-  /** 发给模型时换个名字(已分析轮数 → 当前场) */
   引擎键?: string;
-  /** 发给模型时换个值(默认原样)。只给"存的是字符串、模型该看数字"这类用 */
   引擎值?: (账本: 导演账本) => any;
 }
 
-/**
- * 2026-11-24 P3 F2：**进引擎视图时滤掉"已经演完的"条目**。
- *
- * 为什么要滤（复查 #985 给的判据是**反向**的，两条都要）：
- *   ① 行为不变 —— 同一账本 + 同一假引擎输出，滤与不滤产出的下一幕指令**逐字相同**
- *      （终态条目本来就该被规则忽略，滤掉它们不该改变任何决定）
- *   ② 荷载真变小 —— `JSON.stringify(引擎视图).length` 必须**真变小**
- *      （逐字相同只证明"行为没变"，证明不了"真滤掉了"；只测 ① 会让"根本没滤"也绿）
- *
- * 滤什么：
- *   · 伏笔：`已引爆` / `已消亡`（`是终态.伏笔`，口径来自 schema 的枚举，不另写一份）
- *   · 角色命运：`死亡` / `离开` **且 未竟计划为空** ——
- *     ⚠️ **带未竟计划的终态角色不许滤**：他死了/走了，但他的计划还在世界里活动，
- *     滤掉就等于让那些计划凭空消失（这是本批最容易写错的一处）。
- *   · 冲突：**不滤**。`已收档` 的冲突仍要进引擎 —— 它是"这组对抗已经分出胜负"的记账，
- *     导演需要知道哪些线已经关了，否则会重开同一组。
- *
- * 纯函数，不改账本（滤的只是**视图**，落盘仍是全量）。
- */
 export function 引擎可见伏笔(账本: 导演账本): 伏笔[] {
   return (账本.伏笔 ?? []).filter(项 => !是终态.伏笔(项));
 }
@@ -75,9 +26,7 @@ const 引擎命运定位权重: Record<角色定位, number> = { 核心: 0, 配�
 export function 引擎可见角色命运(账本: 导演账本): 角色命运[] {
   const 过滤后 = (账本.角色命运 ?? []).filter(项 => {
     const 状态 = String(项?.状态 ?? '');
-    const 是终态命运 = 状态 === '死亡' || 状态 === '离开';
-    if (!是终态命运) return true;
-    // 终态但仍有未竟计划 → 还在活动，不许滤
+    if (状态 !== '死亡' && 状态 !== '离开') return true;
     return (项?.未竟计划 ?? []).some(计划 => String(计划 ?? '').trim());
   });
   return 过滤后.sort(
@@ -87,10 +36,6 @@ export function 引擎可见角色命运(账本: 导演账本): 角色命运[] {
   );
 }
 
-/**
- * 2026-12-02 P8o：给导演引擎看的张力条目瘦身 —— 保留全部活跃项 + 最近 1 条终态项。
- * 落盘与面板仍保留完整历史，仅压缩喂给导演 LLM 的上下文，避免 100+ 楼后已抉择/已化解旧账占满 token。
- */
 export function 引擎可见张力项<T extends { 建立场?: number; 埋下场?: number; 建立天?: number }>(
   列: T[] | undefined,
   是活跃: (x: T) => boolean,
@@ -104,778 +49,303 @@ export function 引擎可见张力项<T extends { 建立场?: number; 埋下场?
   return [...活跃, ...(最多留终态 > 0 ? 终态.slice(0, 最多留终态) : [])];
 }
 
-const 是数组 = (值: unknown): any[] => (Array.isArray(值) ? 值.filter(Boolean) : []);
+const obj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object';
+const arr = (v: unknown): any[] => (Array.isArray(v) ? v.filter(Boolean) : []);
+const nonEmpty = (v: unknown): v is any[] => Array.isArray(v) && v.length > 0;
+const clone = (v: any) => klona(v ?? null);
+const num = (v: unknown, min = -Infinity) => Math.max(min, Number(v) || 0);
+const str = (v: unknown, trim = false) => (trim ? String(v ?? '').trim() : String(v ?? ''));
+const strArr = (v: unknown, trim = false, keepEmpty = false): string[] =>
+  Array.isArray(v) ? v.map(x => str(x, trim)).filter(s => keepEmpty || !!s) : [];
+const pick = <T extends string>(v: unknown, list: readonly T[], fb: T): T => (list.includes(v as T) ? (v as T) : fb);
 
-/** 一行的"存"用同一个套路: 克隆(避免快照与活账本共享引用) */
-const 克隆 = (值: any) => klona(值 ?? null);
-
-/**
- * 表就是账本的长相。**顺序有语义**: 读回时后面的行可以读前面填好的字段。
- */
-export const 账本字段表: 账本字段行[] = [
-  {
-    键: '章回',
-    存: 账本 => 克隆(账本.章回),
-    读回: 快照 => 规范化章回(快照.章回),
-  },
-  {
-    键: '伏笔',
-    存: 账本 => 克隆(账本.伏笔 ?? []),
-    /**
-     * 2026-11-24 P3 F2：**进引擎视图时滤掉终态伏笔**（落盘仍是全量）。
-     *
-     * 用 `引擎值` 而不是改 `存` —— 存必须全量（终态条目要留在账本里，指标与历史档案要用），
-     * 滤的只是"发给模型看的那一份"。这是 `引擎值` 这个口子存在的意义。
-     */
-    引擎值: 账本 => 引擎可见伏笔(账本),
-    读回: (快照, 已填) => {
-      const 当前章号 = Number(已填.章回?.章号) || 0;
-      return 是数组(快照.伏笔).map((x: any) => {
-        const 条 = 规范化条目<伏笔>(取层('伏笔'), x);
-        // 老账本(v1.0)只有 埋设层、没有 埋设章: 回填当前章号 —— 不清空、不崩(指标账要靠它)
-        return { ...条, 埋设章: Number(条.埋设章) || 当前章号 };
-      });
+function tensionRow<K extends keyof 导演账本 & string, T extends { 建立场?: number; 埋下场?: number; 建立天?: number }>(
+  键: K,
+  norm: (x: any) => T | null | undefined,
+  active?: (x: T) => boolean,
+): 账本字段行 {
+  return {
+    键,
+    存: b => (nonEmpty(b[键]) ? clone(b[键]) : undefined),
+    读回: s => {
+      if (!nonEmpty(s[键])) return undefined;
+      const list = (s[键] as any[]).map(x => norm(x)).filter(Boolean);
+      return list.length ? list : undefined;
     },
-  },
-  {
-    键: '冲突',
-    存: 账本 => 克隆(账本.冲突 ?? []),
-    读回: 快照 => 是数组(快照.冲突).map((x: any) => 规范化条目<冲突>(取层('冲突'), x)),
-  },
-  {
-    键: '弧线',
-    存: 账本 => 克隆(账本.弧线 ?? []),
-    读回: 快照 => 是数组(快照.弧线).map((x: any) => 规范化条目<弧线>(取层('弧线'), x)),
-  },
-  {
-    键: '角色命运',
-    存: 账本 => 克隆(账本.角色命运 ?? []),
-    // 2026-11-24 P3 F2: 进引擎时滤掉"死亡/离开 且 无未竟计划"的（落盘仍是全量）
-    引擎值: 账本 => 引擎可见角色命运(账本),
-    // 2026-11-12 缺陷修复: 读回时把"楼层号污染"洗掉 —— 传当前幕（`快照.已分析轮数`）。
-    // 这里**读快照字段**而不是用 `已填.已分析轮数`：字段表里 `已分析轮数` 排在 `角色命运` 之后，
-    // 此刻 `已填` 还没填到它（用 `已填` 会拿到 undefined → 清洗失效，且不报错）。
-    读回: 快照 =>
-      是数组(快照.角色命运)
-        .map(x => 规范化命运(x, undefined, undefined, Number(快照.已分析轮数) || 0))
-        .filter(项 => !!项.角色ID),
-    进引擎: 账本 => (账本.角色命运 ?? []).length > 0,
-  },
-  {
-    键: '历史档案',
-    存: 账本 => 克隆(账本.历史档案 ?? 空历史档案()),
-    读回: 快照 => 规范化历史档案(快照.历史档案),
-    进引擎: false, // 归档条目不该再影响下一幕的编排(它们已经是历史)
-  },
+    进引擎: b => nonEmpty(b[键]),
+    ...(active ? { 引擎值: (b: 导演账本) => 引擎可见张力项(b[键] as T[] | undefined, active) } : {}),
+  };
+}
+
+const boolRow = (键: keyof 导演账本 & string): 账本字段行 => ({ 键, 存: b => !!(b as any)[键], 读回: s => !!s[键], 进引擎: false });
+const strRow = (键: keyof 导演账本 & string): 账本字段行 => ({ 键, 存: b => str((b as any)[键]), 读回: s => str(s[键]), 进引擎: b => !!(b as any)[键] });
+const listRow = (键: keyof 导演账本 & string, 读回: 账本字段行['读回'], extra: Partial<账本字段行> = {}): 账本字段行 => ({
+  键,
+  存: b => clone((b as any)[键] ?? []),
+  读回,
+  ...extra,
+});
+
+function normTrim(v: any): { 场: number; 条目: string[] } | undefined {
+  return obj(v) && nonEmpty(v.条目) ? { 场: num(v.场, 0), 条目: strArr(v.条目, false, true) } : undefined;
+}
+
+function normVerify(v: any, strict = false): 导演账本['上一幕核验'] {
+  if (!obj(v)) return null;
+  const okSrc = strict ? ['明确', '缺省', '证据'].includes(v.核验来源) : !!v.核验来源;
+  const ev = str(v.被阻止证据, true);
+  return {
+    已执行: !!v.已执行,
+    ...(v.被改变 ? { 被改变: true } : {}),
+    ...(okSrc ? { 核验来源: v.核验来源 } : {}),
+    说明: str(v.说明),
+    顶回冲突: str(v.顶回冲突),
+    ...(ev ? { 被阻止证据: ev } : {}),
+  };
+}
+
+function normCooldown(raw: Record<string, unknown>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const n = Number(v);
+    if (str(k, true) && Number.isFinite(n) && n > 0) out[k] = n;
+  }
+  return out;
+}
+
+function normStats(src: Record<string, unknown>, keepAll: boolean): Record<string, number | string> {
+  const out: Record<string, number | string> = {};
+  for (const 键 of 统计键列表) {
+    if (!keepAll && !(键 in src)) continue;
+    const v = src[键];
+    out[键] = typeof v === 'string' ? str(v, true) : num(v, 0);
+  }
+  return out;
+}
+
+export const 账本字段表: 账本字段行[] = [
+  { 键: '章回', 存: b => clone(b.章回), 读回: s => normChapter(s.章回) },
+  listRow('伏笔', (s, d) => {
+    const ch = num(d.章回?.章号);
+    return arr(s.伏笔).map(x => { const r = 规范化条目<伏笔>(取层('伏笔'), x); return { ...r, 埋设章: Number(r.埋设章) || ch }; });
+  }, { 引擎值: b => 引擎可见伏笔(b) }),
+  listRow('冲突', s => arr(s.冲突).map(x => 规范化条目<冲突>(取层('冲突'), x))),
+  listRow('弧线', s => arr(s.弧线).map(x => 规范化条目<弧线>(取层('弧线'), x))),
+  listRow('角色命运', s => arr(s.角色命运).map(x => 规范化命运(x, undefined, undefined, num(s.已分析轮数))).filter(x => !!x.角色ID), {
+    引擎值: b => 引擎可见角色命运(b),
+    进引擎: b => (b.角色命运 ?? []).length > 0,
+  }),
+  { 键: '历史档案', 存: b => clone(b.历史档案 ?? 空历史档案()), 读回: s => normArchive(s.历史档案), 进引擎: false },
   {
     键: '内置记忆',
-    存: 账本 => (Array.isArray(账本.内置记忆) && 账本.内置记忆.length > 0 ? 克隆(账本.内置记忆) : undefined),
-    读回: 快照 => {
-      if (!Array.isArray(快照.内置记忆) || 快照.内置记忆.length === 0) return undefined;
-      const 列 = 快照.内置记忆
-        .filter((x: any) => x && typeof x === 'object')
-        .map((x: any) => ({
-          编码: String(x.编码 ?? '').trim().toUpperCase(),
-          起始楼层: Math.max(0, Number(x.起始楼层) || 0),
-          结束楼层: Math.max(0, Number(x.结束楼层) || 0),
-          时间跨度: String(x.时间跨度 ?? '').trim(),
-          概览: String(x.概览 ?? '').trim(),
-          事实卡: String(x.事实卡 ?? '').trim(),
-          ...(Array.isArray(x.涉及角色) && x.涉及角色.length > 0
-            ? { 涉及角色: x.涉及角色.map((r: any) => String(r ?? '').trim()).filter(Boolean) }
-            : {}),
-        }))
-        .filter((x: any) => x.编码 && (x.概览 || x.事实卡));
-      return 列.length > 0 ? 列 : undefined;
+    存: b => (nonEmpty(b.内置记忆) ? clone(b.内置记忆) : undefined),
+    读回: s => {
+      if (!nonEmpty(s.内置记忆)) return undefined;
+      const list = s.内置记忆.filter(obj).map((x: any) => ({
+        编码: str(x.编码, true).toUpperCase(), 起始楼层: num(x.起始楼层, 0), 结束楼层: num(x.结束楼层, 0),
+        时间跨度: str(x.时间跨度, true), 概览: str(x.概览, true), 事实卡: str(x.事实卡, true),
+        ...(nonEmpty(x.涉及角色) ? { 涉及角色: strArr(x.涉及角色, true) } : {}),
+      })).filter((x: any) => x.编码 && (x.概览 || x.事实卡));
+      return list.length ? list : undefined;
     },
-    // P8p：不作为原始 JSON 塞进【剧情账本】——改由两级记忆通道（索引 + 按 DM 调档事实卡）进入【记忆证据】，零重复注入
     进引擎: false,
   },
-  {
-    键: '待读队列',
-    存: 账本 => 克隆(账本.待读队列 ?? []),
-    读回: 快照 => 规范化待读队列(快照.待读队列),
-    进引擎: false, // 队列是调度, 下一轮由代码读取; 发给模型只会变成噪音
-  },
-  {
-    键: '记忆审计',
-    存: 账本 => (账本.记忆审计 ? 克隆(账本.记忆审计) : null),
-    读回: 快照 => 规范化记忆审计(快照.记忆审计),
-    进引擎: false,
-  },
-  {
-    键: '代价',
-    存: 账本 => 克隆(账本.代价 ?? []),
-    读回: 快照 =>
-      是数组(快照.代价)
-        .filter((项: any) => 项 && typeof 项 === 'object')
-        .map((项: any) => ({
-          楼层: Number(项.楼层) || 0,
-          章号: Number(项.章号) || 0,
-          内容: String(项.内容 ?? ''),
-          类型: 项.类型 === undefined ? undefined : String(项.类型 ?? ''),
-          落点: 项.落点 === undefined ? undefined : String(项.落点 ?? ''),
-          持久后果ID: 项.持久后果ID === undefined ? undefined : String(项.持久后果ID ?? ''),
-          核验: (项.核验 === '已核' ? '已核' : '存疑') as 代价记录['核验'],
-        }))
-        .filter((项: any) => 项.内容 !== ''),
-    进引擎: false, // 代价由 结构提醒 里的"最近已付的代价"摘要给出, 整本不经引擎
-  },
-  {
-    键: '连胜无代价',
-    存: 账本 => Number(账本.连胜无代价) || 0,
-    读回: 快照 => Math.max(0, Number(快照.连胜无代价) || 0),
-    进引擎: false,
-  },
-  {
-    键: '读者领先',
-    存: 账本 => 克隆(账本.读者领先 ?? []),
-    读回: 快照 =>
-      是数组(快照.读者领先)
-        .filter((项: any) => 项 && typeof 项 === 'object' && String(项.事项 ?? '').trim() !== '')
-        .map((项: any) => ({
-          事项: String(项.事项 ?? '').trim(),
-          哪些角色还不知道: (Array.isArray(项.哪些角色还不知道) ? 项.哪些角色还不知道 : [])
-            .map((x: any) => String(x ?? '').trim())
-            .filter(Boolean),
-          建立幕: Number(项.建立幕) || 0,
-          最后更新幕: Number(项.最后更新幕) || Number(项.建立幕) || 0,
-        })),
-    进引擎: 账本 => (账本.读者领先 ?? []).length > 0,
-  },
+  listRow('待读队列', s => normPending(s.待读队列), { 进引擎: false }),
+  { 键: '记忆审计', 存: b => (b.记忆审计 ? clone(b.记忆审计) : null), 读回: s => normAudit(s.记忆审计), 进引擎: false },
+  listRow('代价', s => arr(s.代价).filter(obj).map((x: any) => ({
+    楼层: num(x.楼层), 章号: num(x.章号), 内容: str(x.内容),
+    类型: x.类型 === undefined ? undefined : str(x.类型),
+    落点: x.落点 === undefined ? undefined : str(x.落点),
+    持久后果ID: x.持久后果ID === undefined ? undefined : str(x.持久后果ID),
+    核验: (x.核验 === '已核' ? '已核' : '存疑') as 代价记录['核验'],
+  })).filter(x => x.内容 !== ''), { 进引擎: false }),
+  { 键: '连胜无代价', 存: b => num(b.连胜无代价), 读回: s => num(s.连胜无代价, 0), 进引擎: false },
+  listRow('读者领先', s => arr(s.读者领先).filter(x => obj(x) && str(x.事项, true) !== '').map((x: any) => ({
+    事项: str(x.事项, true), 哪些角色还不知道: strArr(x.哪些角色还不知道, true),
+    建立幕: num(x.建立幕), 最后更新幕: num(x.最后更新幕) || num(x.建立幕),
+  })), { 进引擎: b => (b.读者领先 ?? []).length > 0 }),
   {
     键: '当前节拍',
-    存: 账本 =>
-      账本.当前节拍
-        ? { 节拍: 账本.当前节拍.节拍, 已持续轮: Number(账本.当前节拍.已持续轮) || 1 }
-        : null,
-    读回: 快照 =>
-      快照.当前节拍 && typeof 快照.当前节拍 === 'object' && 节拍列表.includes(快照.当前节拍.节拍)
-        ? { 节拍: 快照.当前节拍.节拍, 已持续轮: Math.max(1, Number(快照.当前节拍.已持续轮) || 1) }
-        : null,
-    进引擎: 账本 => !!账本.当前节拍,
+    存: b => (b.当前节拍 ? { 节拍: b.当前节拍.节拍, 已持续轮: Number(b.当前节拍.已持续轮) || 1 } : null),
+    读回: s => (obj(s.当前节拍) && 节拍列表.includes(s.当前节拍.节拍) ? { 节拍: s.当前节拍.节拍, 已持续轮: Math.max(1, Number(s.当前节拍.已持续轮) || 1) } : null),
+    进引擎: b => !!b.当前节拍,
   },
   {
     键: '世界时间',
-    存: 账本 => ({ 天数: Number(账本.世界时间?.天数) || 0, 文本: String(账本.世界时间?.文本 ?? '') }),
-    读回: 快照 => ({ 天数: Math.max(0, Number(快照.世界时间?.天数) || 0), 文本: String(快照.世界时间?.文本 ?? '') }),
+    存: b => ({ 天数: num(b.世界时间?.天数), 文本: str(b.世界时间?.文本) }),
+    读回: s => ({ 天数: num(s.世界时间?.天数, 0), 文本: str(s.世界时间?.文本) }),
   },
-  {
-    键: '书纲',
-    存: 账本 => (账本.书纲 ? 克隆(账本.书纲) : null),
-    读回: 快照 => 规范化书纲(快照.书纲),
-  },
-  {
-    键: '两难困境',
-    存: 账本 => (Array.isArray(账本.两难困境) && 账本.两难困境.length > 0 ? 克隆(账本.两难困境) : undefined),
-    读回: 快照 => {
-      if (!Array.isArray(快照.两难困境) || 快照.两难困境.length === 0) return undefined;
-      const 列 = 快照.两难困境.map((x: any) => 规范化两难(x)).filter(Boolean);
-      return 列.length > 0 ? 列 : undefined;
-    },
-    进引擎: 账本 => Array.isArray(账本.两难困境) && 账本.两难困境.length > 0,
-    // P8o：发给导演引擎时保留全部活跃两难 + 最近 1 条终态（快照/面板仍保留完整历史，避免 100+ 楼后已抉择旧项占满 token）
-    引擎值: 账本 => 引擎可见张力项(账本.两难困境, x => x.状态 === '酝酿' || x.状态 === '摊牌'),
-  },
-  {
-    键: '倒计时',
-    存: 账本 => (Array.isArray(账本.倒计时) && 账本.倒计时.length > 0 ? 克隆(账本.倒计时) : undefined),
-    读回: 快照 => {
-      if (!Array.isArray(快照.倒计时) || 快照.倒计时.length === 0) return undefined;
-      const 列 = 快照.倒计时.map((x: any) => 规范化倒计时(x)).filter(Boolean);
-      return 列.length > 0 ? 列 : undefined;
-    },
-    进引擎: 账本 => Array.isArray(账本.倒计时) && 账本.倒计时.length > 0,
-    引擎值: 账本 => 引擎可见张力项(账本.倒计时, x => x.状态 === '进行中'),
-  },
-  {
-    键: '认知错位',
-    存: 账本 => (Array.isArray(账本.认知错位) && 账本.认知错位.length > 0 ? 克隆(账本.认知错位) : undefined),
-    读回: 快照 => {
-      if (!Array.isArray(快照.认知错位) || 快照.认知错位.length === 0) return undefined;
-      const 列 = 快照.认知错位.map((x: any) => 规范化认知错位(x)).filter(Boolean);
-      return 列.length > 0 ? 列 : undefined;
-    },
-    进引擎: 账本 => Array.isArray(账本.认知错位) && 账本.认知错位.length > 0,
-    引擎值: 账本 => 引擎可见张力项(账本.认知错位, x => x.状态 !== '已揭穿'),
-  },
-  {
-    键: '因果债',
-    存: 账本 => (Array.isArray(账本.因果债) && 账本.因果债.length > 0 ? 克隆(账本.因果债) : undefined),
-    读回: 快照 => {
-      if (!Array.isArray(快照.因果债) || 快照.因果债.length === 0) return undefined;
-      const 列 = 快照.因果债.map((x: any) => 规范化因果债(x)).filter(Boolean);
-      return 列.length > 0 ? 列 : undefined;
-    },
-    进引擎: 账本 => Array.isArray(账本.因果债) && 账本.因果债.length > 0,
-    引擎值: 账本 => 引擎可见张力项(账本.因果债, x => x.状态 === '潜伏' || x.状态 === '反噬中'),
-  },
-  {
-    键: '隐秘暴露',
-    存: 账本 => (Array.isArray(账本.隐秘暴露) && 账本.隐秘暴露.length > 0 ? 克隆(账本.隐秘暴露) : undefined),
-    读回: 快照 => {
-      if (!Array.isArray(快照.隐秘暴露) || 快照.隐秘暴露.length === 0) return undefined;
-      const 列 = 快照.隐秘暴露.map((x: any) => 规范化隐秘暴露(x)).filter(Boolean);
-      return 列.length > 0 ? 列 : undefined;
-    },
-    进引擎: 账本 => Array.isArray(账本.隐秘暴露) && 账本.隐秘暴露.length > 0,
-    引擎值: 账本 => 引擎可见张力项(账本.隐秘暴露, x => x.阶段 !== '已曝光'),
-  },
-  {
-    键: '诱惑交易',
-    存: 账本 => (Array.isArray(账本.诱惑交易) && 账本.诱惑交易.length > 0 ? 克隆(账本.诱惑交易) : undefined),
-    读回: 快照 => {
-      if (!Array.isArray(快照.诱惑交易) || 快照.诱惑交易.length === 0) return undefined;
-      const 列 = 快照.诱惑交易.map((x: any) => 规范化诱惑交易(x)).filter(Boolean);
-      return 列.length > 0 ? 列 : undefined;
-    },
-    进引擎: 账本 => Array.isArray(账本.诱惑交易) && 账本.诱惑交易.length > 0,
-    引擎值: 账本 => 引擎可见张力项(账本.诱惑交易, x => x.状态 !== '已赎清' && x.状态 !== '已拒绝' && x.状态 !== '已两清'),
-  },
-  {
-    键: '局势退路',
-    存: 账本 => (Array.isArray(账本.局势退路) && 账本.局势退路.length > 0 ? 克隆(账本.局势退路) : undefined),
-    读回: 快照 => {
-      if (!Array.isArray(快照.局势退路) || 快照.局势退路.length === 0) return undefined;
-      const 列 = 快照.局势退路.map((x: any) => 规范化局势退路(x)).filter(Boolean);
-      return 列.length > 0 ? 列 : undefined;
-    },
-    进引擎: 账本 => Array.isArray(账本.局势退路) && 账本.局势退路.length > 0,
-    引擎值: 账本 => 引擎可见张力项(账本.局势退路, x => x.状态 !== '已断绝'),
-  },
-  {
-    键: '势位与威望',
-    存: 账本 => (Array.isArray(账本.势位与威望) && 账本.势位与威望.length > 0 ? 克隆(账本.势位与威望) : undefined),
-    读回: 快照 => {
-      if (!Array.isArray(快照.势位与威望) || 快照.势位与威望.length === 0) return undefined;
-      const 列 = 快照.势位与威望.map((x: any) => 规范化势位与威望(x)).filter(Boolean);
-      return 列.length > 0 ? 列 : undefined;
-    },
-    进引擎: 账本 => Array.isArray(账本.势位与威望) && 账本.势位与威望.length > 0,
-  },
-  {
-    键: '反转记录',
-    存: 账本 => 克隆(账本.反转记录 ?? []),
-    读回: 快照 =>
-      是数组(快照.反转记录)
-        .filter((项: any) => 项 && (反转类型列表 as readonly string[]).includes(项.类型))
-        .map((项: any) => ({ 场: Number(项.场) || 0, 类型: 项.类型 }))
-        .slice(-20),
-    进引擎: false,
-  },
-  {
-    键: '续演视角',
-    存: 账本 => String(账本.续演视角 ?? ''),
-    读回: 快照 => String(快照.续演视角 ?? ''),
-    进引擎: 账本 => !!账本.续演视角,
-  },
-  {
-    键: '当前视角',
-    存: 账本 => String(账本.当前视角 ?? ''),
-    读回: 快照 => String(快照.当前视角 ?? ''),
-    进引擎: 账本 => !!账本.当前视角,
-  },
-  {
-    键: '当前指令',
-    存: 账本 => (账本.当前指令 ? 克隆(账本.当前指令) : null),
-    读回: 快照 => 规范化指令(快照.当前指令),
-    // 2026-11-12 契约变化（需求方裁定）：导演只该看到"核验比对 + 约束"这 8 个字段。
-    // 以前整个 `当前指令` 原样进了导演的账本视图 —— 于是 `代码调整`（含拒绝回执）与 `硬约束`
-    // 导演全都读得到：前者等于教它"怎么写才能绕过规则"（53 条回响那场病就是这么长出来的），
-    // 后者会让它把代码对**演员**下的裁定当成自己的活抄进「硬性要求」，而「硬性要求」渲染成
-    // "演法建议" —— 一条"必须"被降级成建议，正是 P0.5 才拆开的那把伞。**同一句话不许有两条通道。**
-    引擎值: 账本 => 导演可见指令(账本.当前指令),
-  },
+  { 键: '书纲', 存: b => (b.书纲 ? clone(b.书纲) : null), 读回: s => 规范化书纲(s.书纲) },
+  tensionRow('两难困境', 规范化两难, x => x.状态 === '酝酿' || x.状态 === '摊牌'),
+  tensionRow('倒计时', 规范化倒计时, x => x.状态 === '进行中'),
+  tensionRow('认知错位', 规范化认知错位, x => x.状态 !== '已揭穿'),
+  tensionRow('因果债', 规范化因果债, x => x.状态 === '潜伏' || x.状态 === '反噬中'),
+  tensionRow('隐秘暴露', 规范化隐秘暴露, x => x.阶段 !== '已曝光'),
+  tensionRow('诱惑交易', 规范化诱惑交易, x => x.状态 !== '已赎清' && x.状态 !== '已拒绝' && x.状态 !== '已两清'),
+  tensionRow('局势退路', 规范化局势退路, x => x.状态 !== '已断绝'),
+  tensionRow('势位与威望', 规范化势位与威望),
+  listRow('反转记录', s => arr(s.反转记录).filter(x => x && (反转类型列表 as readonly string[]).includes(x.类型)).map(x => ({ 场: num(x.场), 类型: x.类型 })).slice(-20), { 进引擎: false }),
+  strRow('续演视角'),
+  strRow('当前视角'),
+  { 键: '当前指令', 存: b => (b.当前指令 ? clone(b.当前指令) : null), 读回: s => normOrder(s.当前指令), 引擎值: b => 导演可见指令(b.当前指令) },
   {
     键: '张力',
-    存: 账本 => 克隆(账本.张力),
-    读回: 快照 =>
-      快照.张力 && typeof 快照.张力 === 'object'
-        ? {
-            当前: Number(快照.张力.当前) || 0,
-            距上次高潮楼层: Number(快照.张力.距上次高潮楼层) || 0,
-            连续低张力: Number(快照.张力.连续低张力) || 0,
-            最近节拍: Array.isArray(快照.张力.最近节拍)
-              ? 快照.张力.最近节拍.filter((x: unknown) => 节拍列表.includes(x as any))
-              : [],
-          }
-        : emptyData().张力,
+    存: b => clone(b.张力),
+    读回: s => obj(s.张力) ? {
+      当前: num(s.张力.当前), 距上次高潮楼层: num(s.张力.距上次高潮楼层), 连续低张力: num(s.张力.连续低张力),
+      最近节拍: Array.isArray(s.张力.最近节拍) ? s.张力.最近节拍.filter((x: unknown) => 节拍列表.includes(x as any)) : [],
+    } : emptyData().张力,
   },
-  {
-    键: '指标',
-    存: 账本 => 克隆(账本.指标 ?? 空指标()),
-    读回: (快照, 已填) => 规范化指标(快照.指标, 已填.伏笔),
-    进引擎: false, // 指标是给人和面板看的审计账
-  },
-  {
-    键: '已剧终',
-    存: 账本 => !!账本.已剧终,
-    读回: 快照 => !!快照.已剧终,
-    进引擎: false,
-  },
-  {
-    键: '收官请求',
-    存: 账本 => !!账本.收官请求,
-    读回: 快照 => !!快照.收官请求,
-    进引擎: false,
-  },
-  {
-    键: '下一伏笔编号',
-    存: 账本 => 账本.下一伏笔编号,
-    读回: (快照, 已填) =>
-      Math.max(1, Number(快照.下一伏笔编号) || (已填.伏笔.reduce((m, x) => Math.max(m, x.编号), 0) + 1)),
-    进引擎: false,
-  },
-  {
-    键: '下一指令编号',
-    存: 账本 => 账本.下一指令编号,
-    读回: (快照, 已填) => Math.max(1, Number(快照.下一指令编号) || ((已填.当前指令?.编号 ?? 0) + 1)),
-    进引擎: false,
-  },
-  {
-    键: '已分析轮数',
-    存: 账本 => 账本.已分析轮数,
-    读回: 快照 => Number(快照.已分析轮数) || 0,
-    // 发给模型时叫「当前场」: 免得和 章回.当前幕号(幕纲里的第几幕) 同名混淆。内部字段名不动。
-    引擎键: '当前场',
-    // 老快照里 已分析轮数 可能是字符串(存进聊天变量再读回来) —— 模型该看数字, 这里保一次原语义
-    引擎值: (账本: 导演账本) => Number(账本.已分析轮数) || 0,
-  },
-  {
-    键: '平静场数',
-    存: 账本 => 账本.平静场数 ?? 0,
-    读回: 快照 => Math.max(0, Number(快照.平静场数) || 0),
-    进引擎: false,
-  },
-  {
-    键: '量级裁剪',
-    // 2026-11-24 P2a C4: 裁剪信号（场 + 被裁掉的条目）。**可选字段** —— 没裁剪过就不写。
-    存: 账本 =>
-      账本.量级裁剪 && Array.isArray(账本.量级裁剪.条目) && 账本.量级裁剪.条目.length > 0
-        ? { 场: Math.max(0, Number(账本.量级裁剪.场) || 0), 条目: 账本.量级裁剪.条目.map(x => String(x ?? '')) }
-        : undefined,
-    读回: 快照 =>
-      快照.量级裁剪 && typeof 快照.量级裁剪 === 'object' && Array.isArray(快照.量级裁剪.条目) && 快照.量级裁剪.条目.length > 0
-        ? { 场: Math.max(0, Number(快照.量级裁剪.场) || 0), 条目: 快照.量级裁剪.条目.map((x: unknown) => String(x ?? '')) }
-        : undefined,
-    进引擎: false,
-  },
-  {
-    键: '上一幕核验',
-    /**
-     * 2026-11-24 P2b E2：上一轮核验结论落盘（面板要看"上一轮为什么这样"）。
-     *
-     * ⚠️ **老账本没有这个键 → 读回必须是 `null`**，不许 `undefined`（面板 `?.` 漏一处就崩）。
-     * 这里用"有才写"：没有核验对象时存 `null`（显式），不是省略这个键 ——
-     * 省略会让读回变成 `undefined`，那正是要防的。
-     */
-    存: 账本 => {
-      const 核 = 账本.上一幕核验;
-      if (!核) return null;
-      return {
-        已执行: !!核.已执行,
-        ...(核.被改变 ? { 被改变: true } : {}),
-        ...(核.核验来源 ? { 核验来源: 核.核验来源 } : {}),
-        说明: String(核.说明 ?? ''),
-        顶回冲突: String(核.顶回冲突 ?? ''),
-        ...(String(核.被阻止证据 ?? '').trim() ? { 被阻止证据: String(核.被阻止证据).trim() } : {}),
-      };
-    },
-    读回: 快照 => {
-      const 核 = 快照.上一幕核验;
-      if (!核 || typeof 核 !== 'object') return null;
-      return {
-        已执行: !!核.已执行,
-        ...(核.被改变 ? { 被改变: true } : {}),
-        ...(['明确', '缺省', '证据'].includes(核.核验来源) ? { 核验来源: 核.核验来源 } : {}),
-        说明: String(核.说明 ?? ''),
-        顶回冲突: String(核.顶回冲突 ?? ''),
-        ...(String(核.被阻止证据 ?? '').trim() ? { 被阻止证据: String(核.被阻止证据).trim() } : {}),
-      };
-    },
-    // 导演不需要看"我上一轮被判成什么" —— 那会教它怎么写才能过规则
-    进引擎: false,
-  },
-  {
-    键: '提醒冷却',
-    // 2026-11-24 P1b (D4/D18): 跨轮冷却的唯一存身之处。
-    // 只留数值键（脏值一律丢），老快照没有这个键 → 不凭空补（读回 undefined，代码按"从没响过"处理）。
-    存: 账本 => {
-      const 表 = 账本.提醒冷却 ?? {};
-      const 干净: Record<string, number> = {};
-      for (const [名, 场] of Object.entries(表)) {
-        const 号 = Number(场);
-        if (String(名 ?? '').trim() && Number.isFinite(号) && 号 > 0) 干净[名] = 号;
-      }
-      return 干净;
-    },
-    读回: 快照 => {
-      if (!快照.提醒冷却 || typeof 快照.提醒冷却 !== 'object') return undefined;
-      const 表: Record<string, number> = {};
-      for (const [名, 场] of Object.entries(快照.提醒冷却 as Record<string, unknown>)) {
-        const 号 = Number(场);
-        if (String(名 ?? '').trim() && Number.isFinite(号) && 号 > 0) 表[名] = 号;
-      }
-      return 表;
-    },
-    进引擎: false,
-  },
-  {
-    键: '终局步',
-    存: 账本 => Math.max(0, Math.min(5, Number(账本.终局步) || 0)),
-    读回: 快照 => Math.max(0, Math.min(5, Number(快照.终局步) || 0)),
-    进引擎: false,
-  },
-  {
-    键: '待决死亡',
-    存: 账本 => !!账本.待决死亡,
-    读回: 快照 => !!快照.待决死亡,
-    进引擎: false,
-  },
-  {
-    键: '死亡抉择',
-    存: 账本 => 账本.死亡抉择,
-    读回: 快照 => (['视角转移', '世界观内复活', '剧终结算'].includes(快照.死亡抉择) ? 快照.死亡抉择 : ''),
-    进引擎: 账本 => !!账本.死亡抉择,
-  },
+  { 键: '指标', 存: b => clone(b.指标 ?? 空指标()), 读回: (snapshot, data) => 规范化指标(snapshot.指标, data.伏笔), 进引擎: false },
+  boolRow('已剧终'),
+  boolRow('收官请求'),
+  { 键: '下一伏笔编号', 存: b => b.下一伏笔编号, 读回: (s, d) => Math.max(1, Number(s.下一伏笔编号) || (d.伏笔.reduce((m, x) => Math.max(m, x.编号), 0) + 1)), 进引擎: false },
+  { 键: '下一指令编号', 存: b => b.下一指令编号, 读回: (s, d) => Math.max(1, Number(s.下一指令编号) || ((d.当前指令?.编号 ?? 0) + 1)), 进引擎: false },
+  { 键: '已分析轮数', 存: b => b.已分析轮数, 读回: s => num(s.已分析轮数), 引擎键: '当前场', 引擎值: b => num(b.已分析轮数) },
+  { 键: '平静场数', 存: b => b.平静场数 ?? 0, 读回: s => num(s.平静场数, 0), 进引擎: false },
+  { 键: '量级裁剪', 存: b => normTrim(b.量级裁剪), 读回: s => normTrim(s.量级裁剪), 进引擎: false },
+  { 键: '上一幕核验', 存: b => normVerify(b.上一幕核验, false), 读回: s => normVerify(s.上一幕核验, true), 进引擎: false },
+  { 键: '提醒冷却', 存: b => normCooldown(b.提醒冷却 ?? {}), 读回: s => (obj(s.提醒冷却) ? normCooldown(s.提醒冷却) : undefined), 进引擎: false },
+  { 键: '终局步', 存: b => Math.min(5, num(b.终局步, 0)), 读回: s => Math.min(5, num(s.终局步, 0)), 进引擎: false },
+  boolRow('待决死亡'),
+  { 键: '死亡抉择', 存: b => b.死亡抉择, 读回: s => (['视角转移', '世界观内复活', '剧终结算'].includes(s.死亡抉择) ? s.死亡抉择 : ''), 进引擎: b => !!b.死亡抉择 },
   {
     键: '统计',
-    /**
-     * 2026-11-24 P2c #1/#2：**从 `统计键列表` 派生**，不再手抄。
-     *
-     * 以前这里的"存"逐键写了六个计数器，"读回"又逐键写了六遍 —— 加一个计数器要改四处，
-     * 漏一处就静默丢字段（P1a 第 40 层就是这么栽的）。
-     * 现在只写一遍循环，新增计数器只需在 `schema.统计键列表` + 接口里各加一行。
-     *
-     * **存：无条件写全（含 0 / 空串）** —— 真机第 40 层就是栽在"零值不写"上：
-     * 那一轮确实发生了「被改变」，但快照里 `统计` 只有两个键，看起来像"D21 从来没跑过"。
-     * **清零也是状态**，状态不落盘 = 下次排查分不清"没触发"和"触发了被清零"。
-     */
-    存: 账本 => {
-      const 表: Record<string, number | string> = {};
-      const 源 = 账本.统计 ?? 空统计();
-      for (const 键 of 统计键列表) {
-        const 值 = (源 as any)[键];
-        表[键] = typeof 值 === 'string' ? String(值 ?? '').trim() : Math.max(0, Number(值) || 0);
-      }
-      return 表;
-    },
-    /**
-     * 读回：**老快照缺键 → 不凭空补**（保持逐字不变），有就原样读（含 0）。
-     * 这条"有才读"与上面"存时无条件写"是**两个不同方向**，别混：
-     *   · 存 → 必须写全（否则清零不落盘）
-     *   · 读 → 有才补（否则老账本读回会凭空多出键，破坏逐字不变）
-     */
-    读回: 快照 => {
-      if (!快照.统计 || typeof 快照.统计 !== 'object') return emptyData().统计;
-      const 表: Record<string, number | string> = {};
-      const 源 = 快照.统计 as Record<string, unknown>;
-      for (const 键 of 统计键列表) {
-        if (!(键 in 源)) continue; // 老快照没有 → 不补
-        const 值 = 源[键];
-        表[键] = typeof 值 === 'string' ? String(值 ?? '').trim() : Math.max(0, Number(值) || 0);
-      }
-      // 引擎调用次数 / 最后调用 是既有键，老快照一定有；保险起见补 0（不是凭空加，是兜底）
-      if (!('引擎调用次数' in 表)) 表.引擎调用次数 = Number(源.引擎调用次数) || 0;
-      if (!('最后调用' in 表)) 表.最后调用 = Number(源.最后调用) || 0;
-      return 表 as 导演账本['统计'];
+    存: b => normStats((b.统计 ?? 空统计()) as any, true),
+    读回: s => {
+      if (!obj(s.统计)) return emptyData().统计;
+      const out = normStats(s.统计, false);
+      if (!('引擎调用次数' in out)) out.引擎调用次数 = num(s.统计.引擎调用次数);
+      if (!('最后调用' in out)) out.最后调用 = num(s.统计.最后调用);
+      return out as 导演账本['统计'];
     },
     进引擎: false,
   },
 ];
 
-/** 快照里"数据部分"的载荷(版本/楼层/处理到楼层由调用方补) */
 export function 快照载荷(账本: 导演账本): Record<string, any> {
-  const 载荷: Record<string, any> = {};
-  for (const 行 of 账本字段表) 载荷[行.键] = 行.存(账本);
-  return 载荷;
+  const out: Record<string, any> = {};
+  for (const r of 账本字段表) out[r.键] = r.存(账本);
+  return out;
 }
 
-/** 喂给导演模型的那一份(剥掉运行时字段; 空值/内部账一律不发) */
-/**
- * 导演可见的「上一道指令」—— **白名单，不是黑名单**（2026-11-12 需求方裁定）。
- *
- * 只留 8 个字段，各有明确用途：
- *   编号（版本）/ 节拍 + 必演（**核验比对对象**，prompts 的 Step 1 只按这两项判）/
- *   生成楼层（多久以前）/ 已跳过（这一道算不算数）/ 核验升级次数（要不要收窄）/
- *   档位 + 红线（导演必须尊重，且**红线内容是它唯一能看到的地方** —— `prompts.ts` 说"红线高于一切"，
- *   但全文别处没把红线给它；剥掉这句就成了空话）。
- *
- * 剥掉的都不是给导演看的：
- *   · `代码调整` —— 代码与导演之间的对账，观众是人和面板。给导演看"上次你想写死艾莉被拒了"，
- *     它学会的是"怎么写才能过"，而不是"这件事本来就不该写"。P0 裁定"拒绝不进导演输入"从此真正落地。
- *   · `硬约束` —— 代码对**演员**下的裁定（收章/核验纠偏/连败让步/不保送/日常+必演边界）。
- *     导演读到会当成自己的活抄进「硬性要求」，而那是"建议"通道 —— 把"必须"降级成建议。
- *   · `硬性要求 / 伏笔现场 / 禁止事项` —— 导演自己上一轮写的散文；核验只判 必演+节拍，读到没有增量信息。
- *   · `本幕揭示 / 必须保留 / 前情 / 知情核对` —— 代码装配给演员的材料，同理。
- */
 export function 导演可见指令(指令: 本幕指令 | null | undefined): Record<string, any> | null {
-  if (!指令) return null;
-  return {
-    编号: 指令.编号,
-    节拍: 指令.节拍,
-    必演: 指令.必演 ?? null,
-    生成楼层: 指令.生成楼层,
-    已跳过: !!指令.已跳过,
-    核验升级次数: 指令.核验升级次数,
-    档位: 指令.档位,
-    红线: 指令.红线 ?? [],
-  };
+  return 指令 ? { 编号: 指令.编号, 节拍: 指令.节拍, 必演: 指令.必演 ?? null, 生成楼层: 指令.生成楼层, 已跳过: !!指令.已跳过, 核验升级次数: 指令.核验升级次数, 档位: 指令.档位, 红线: 指令.红线 ?? [] } : null;
 }
 
 export function 引擎视图(账本: 导演账本): Record<string, any> {
-  const 视图: Record<string, any> = {};
-  for (const 行 of 账本字段表) {
-    if (行.进引擎 === false) continue;
-    const 要发 = typeof 行.进引擎 === 'function' ? 行.进引擎(账本) : true;
-    if (!要发) continue;
-    视图[行.引擎键 ?? 行.键] = 行.引擎值 ? 行.引擎值(账本) : (账本 as any)[行.键];
-  }
-  return 视图;
-}
-
-export function emptyData(): 导演账本 {
-  return {
-    版本: DATA_VERSION,
-    章回: null,
-    伏笔: [],
-    冲突: [],
-    弧线: [],
-    // 阶段 B: 命运册与历史档案是新结构 —— 老账本读到 undefined 时补空, **不清空既有四本账**
-    角色命运: [],
-    历史档案: 空历史档案(),
-    // 阶段 A: 待读队列只是调度(下一轮要读哪些 AM), 新结构默认空
-    待读队列: [],
-    记忆审计: null,
-    当前指令: null,
-    张力: { 当前: 0, 距上次高潮楼层: 0, 连续低张力: 0, 最近节拍: [] },
-    // 反舔改造(2026-10-29): 代价账与「连胜无代价」计数; 老账本没有 → 空/0, 不伪造历史
-    代价: [],
-    连胜无代价: 0,
-    世界时间: { 天数: 0, 文本: '' },
-    // P1: 信息差(读者领先); 老账本没有 → 空数组, 不伪造
-    读者领先: [],
-    当前节拍: null,
-    // 第二轮方案 2.1: 书纲; 老账本没有 → null, 下一轮推进时由导演反推
-    书纲: null,
-    反转记录: [],
-    下一伏笔编号: 1,
-    下一指令编号: 1,
-    已分析轮数: 0,
-    平静场数: 0,
-    // 2026-11-24 P2b E2: 上一轮核验（null = 还没核验过；不是 undefined，面板可以直接判空）
-    上一幕核验: null,
-    终局步: 0,
-    已剧终: false,
-    收官请求: false,
-    指标: 空指标(),
-    待决死亡: false,
-    死亡抉择: '',
-    续演视角: '',
-    当前视角: '',
-    统计: { 引擎调用次数: 0, 最后调用: 0 },
-    锚点楼层: -1,
-    处理到楼层: 0,
-    清空层: 0,
-  };
-}
-
-function 规范化章回(raw: any): 章回 | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const 条 = 规范化条目<章回>(取层('章回'), raw);
-  // P1: 没写幕纲/当前幕号时不要留空壳(老账本与老用例保持逐字一致)
-  if (!Array.isArray(条.幕纲) || 条.幕纲.length === 0) delete 条.幕纲;
-  if (!Number(条.当前幕号)) delete 条.当前幕号;
-  if (!Number(条.起始场)) delete 条.起始场;
-  // 中点(2026-11-12): 同上 —— 没有内容就不留空壳, 老账本读回仍然逐字一致
-  const 中点 = (条 as any).中点;
-  const 中点内容 = 中点 && typeof 中点 === 'object' ? String(中点.内容 ?? '').trim() : '';
-  if (!中点内容) delete (条 as any).中点;
-  else {
-    (条 as any).中点 = {
-      类型: 中点.类型 === '假失败' ? '假失败' : '假胜利',
-      内容: 中点内容,
-      过了: 中点.过了 === true || 中点.过了 === 'true',
-    };
-  }
-  /**
-   * 章契约（P7a，2026-11-26）：与 `中点` 同一条纪律 —— **没有内容就不留空壳**。
-   *
-   * 不加这一段，`规范化条目` 会给所有老账本补一个 `"契约": null`
-   * （`形状: '对象'` 缺席时它给 `null`，不是 `undefined`），
-   * `daoyan-snapshot` 的「章回读回一致」当场红 —— 而且红得对：
-   * 那是给每一份老账本凭空加了一个它没有的键。
-   *
-   * 判据：预计场数 > 0 **或** 义务非空 ⇒ 留；否则删。
-   * 只看预计场数不够 —— 导演可能先立义务后补场数（或反过来）。
-   */
-  const 契约 = (条 as any).契约;
-  if (!契约 || typeof 契约 !== 'object') {
-    delete (条 as any).契约;
-  } else {
-    const 义务们 = Array.isArray(契约.义务) ? 契约.义务.filter((x: any) => x && typeof x === 'object') : [];
-    const 场数 = Number(契约.预计场数) || 0;
-    if (义务们.length === 0 && 场数 <= 0) {
-      delete (条 as any).契约;
-    } else {
-      (条 as any).契约 = {
-        预计场数: 场数,
-        章调: String(契约.章调 ?? '').trim(),
-        波形: ['蓄势', '转折', '收势'].includes(String(契约.波形)) ? 契约.波形 : undefined,
-        义务: 义务们.map((义务: any) => ({
-          维度: ['伏笔', '命运', '冲突', '两难'].includes(String(义务.维度)) ? 义务.维度 : '伏笔',
-          目标引用: String(义务.目标引用 ?? '').trim(),
-          窗口: {
-            最早层: Number(义务.窗口?.最早层) || 0,
-            最晚层: Number(义务.窗口?.最晚层) || 0,
-          },
-          状态: ['顺延中', '已达成', '已撤下'].includes(String(义务.状态)) ? 义务.状态 : '顺延中',
-          ...(Number(义务.窗口开启章) > 0 ? { 窗口开启章: Number(义务.窗口开启章) } : {}),
-          ...(Number(义务.首次入选章) > 0 ? { 首次入选章: Number(义务.首次入选章) } : {}),
-          ...(Number(义务.落空章数) > 0 ? { 落空章数: Number(义务.落空章数) } : {}),
-        })),
-      };
-      if (!(条 as any).契约.波形) delete (条 as any).契约.波形;
-    }
-  }
-  return 条;
-}
-
-/**
- * 历史档案迁移: 老账本没有这个结构 → 给空档案。
- * **不回填**: v1.0 的终态条目当年就是被容量删掉的, 无从恢复; 伪造一份"归档"反而是编造历史。
- */
-function 规范化历史档案(raw: any): 历史档案 {
-  const 空 = 空历史档案();
-  if (!raw || typeof raw !== 'object') return 空;
-  const 伏笔列表 = Array.isArray(raw.伏笔) ? raw.伏笔.filter(Boolean).map((x: any) => 规范化条目<伏笔>(取层('伏笔'), x)) : [];
-  const 冲突列表 = Array.isArray(raw.冲突) ? raw.冲突.filter(Boolean).map((x: any) => 规范化条目<冲突>(取层('冲突'), x)) : [];
-  const 弧线列表 = Array.isArray(raw.弧线) ? raw.弧线.filter(Boolean).map((x: any) => 规范化条目<弧线>(取层('弧线'), x)) : [];
-  const 章回列表 = Array.isArray(raw.章回) ? raw.章回.filter(Boolean).map(规范化章回).filter((x: 章回 | null): x is 章回 => !!x) : [];
-  const 命运列表 = Array.isArray(raw.角色命运)
-    ? raw.角色命运.filter(Boolean).map((x: any) => 规范化命运(x)).filter((x: 角色命运) => !!x.角色ID)
-    : [];
-  const 记录 = Array.isArray(raw.归档记录)
-    ? raw.归档记录
-        .filter((x: any) => x && typeof x === 'object')
-        .map((x: any) => ({ 类型: String(x.类型 ?? ''), 名称: String(x.名称 ?? ''), 楼层: Number(x.楼层) || 0, 原因: String(x.原因 ?? '') }))
-        .slice(-200)
-    : [];
-  return {
-    伏笔: 伏笔列表,
-    冲突: 冲突列表,
-    弧线: 弧线列表,
-    章回: 章回列表,
-    ...(命运列表.length > 0 ? { 角色命运: 命运列表 } : {}),
-    归档记录: 记录,
-  };
-}
-
-/** 待读队列迁移: 老账本没有 → 空数组。**不裁条目**(队列长度是调度, 不是上限) */
-function 规范化待读队列(raw: any): 待读项[] {
-  if (!Array.isArray(raw)) return [];
-  const out: 待读项[] = [];
-  for (const 项 of raw) {
-    if (!项 || typeof 项 !== 'object') continue;
-    const 引用 = String(项.记忆引用 ?? '').trim().toUpperCase();
-    if (!引用) continue;
-    out.push({
-      记忆引用: 引用,
-      理由: String(项.理由 ?? ''),
-      目标: String(项.目标 ?? ''),
-      入队楼层: Number(项.入队楼层) || 0,
-      已读次数: Number(项.已读次数) || 0,
-    });
+  const out: Record<string, any> = {};
+  for (const r of 账本字段表) {
+    if (r.进引擎 === false || (typeof r.进引擎 === 'function' && !r.进引擎(账本))) continue;
+    out[r.引擎键 ?? r.键] = r.引擎值 ? r.引擎值(账本) : (账本 as any)[r.键];
   }
   return out;
 }
 
-/** 记忆审计迁移: 老账本没有 → null(不伪造"读了多少条") */
-function 规范化记忆审计(raw: any): 记忆审计 | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const 数组 = (v: any): string[] => (Array.isArray(v) ? v.map((x: any) => String(x)) : []);
+export function emptyData(): 导演账本 {
   return {
-    楼层: Number(raw.楼层) || 0,
-    请求条数: Number(raw.请求条数) || 0,
-    读到条数: Number(raw.读到条数) || 0,
-    缺失: 数组(raw.缺失),
-    歧义: 数组(raw.歧义),
-    索引外: 数组(raw.索引外),
-    扫描书: 数组(raw.扫描书),
-    索引条数: Number(raw.索引条数) || 0,
-    纪要字数: Number(raw.纪要字数) || 0,
-    失败原因: String(raw.失败原因 ?? ''),
+    版本: DATA_VERSION, 章回: null, 伏笔: [], 冲突: [], 弧线: [], 角色命运: [], 历史档案: 空历史档案(),
+    待读队列: [], 记忆审计: null, 当前指令: null, 张力: { 当前: 0, 距上次高潮楼层: 0, 连续低张力: 0, 最近节拍: [] },
+    代价: [], 连胜无代价: 0, 世界时间: { 天数: 0, 文本: '' }, 读者领先: [], 当前节拍: null, 书纲: null, 反转记录: [],
+    下一伏笔编号: 1, 下一指令编号: 1, 已分析轮数: 0, 平静场数: 0, 上一幕核验: null, 终局步: 0, 已剧终: false,
+    收官请求: false, 指标: 空指标(), 待决死亡: false, 死亡抉择: '', 续演视角: '', 当前视角: '',
+    统计: { 引擎调用次数: 0, 最后调用: 0 }, 锚点楼层: -1, 处理到楼层: 0, 清空层: 0,
+  };
+}
+
+function normChapter(raw: any): 章回 | null {
+  if (!obj(raw)) return null;
+  const r = 规范化条目<章回>(取层('章回'), raw);
+  if (!nonEmpty(r.幕纲)) delete r.幕纲;
+  if (!Number(r.当前幕号)) delete r.当前幕号;
+  if (!Number(r.起始场)) delete r.起始场;
+  const mid = (r as any).中点;
+  const midText = obj(mid) ? str(mid.内容, true) : '';
+  if (!midText) delete (r as any).中点;
+  else (r as any).中点 = { 类型: mid.类型 === '假失败' ? '假失败' : '假胜利', 内容: midText, 过了: mid.过了 === true || mid.过了 === 'true' };
+  const c = (r as any).契约;
+  const duties = obj(c) && Array.isArray(c.义务) ? c.义务.filter(obj) : [];
+  const scenes = obj(c) ? num(c.预计场数) : 0;
+  if (!obj(c) || (!duties.length && scenes <= 0)) {
+    delete (r as any).契约;
+  } else {
+    (r as any).契约 = {
+      预计场数: scenes,
+      章调: str(c.章调, true),
+      ...(['蓄势', '转折', '收势'].includes(str(c.波形)) ? { 波形: c.波形 } : {}),
+      义务: duties.map((d: any) => ({
+        维度: pick(str(d.维度), ['伏笔', '命运', '冲突', '两难'] as const, '伏笔'),
+        目标引用: str(d.目标引用, true),
+        窗口: { 最早层: num(d.窗口?.最早层), 最晚层: num(d.窗口?.最晚层) },
+        状态: pick(str(d.状态), ['顺延中', '已达成', '已撤下'] as const, '顺延中'),
+        ...(Number(d.窗口开启章) > 0 ? { 窗口开启章: Number(d.窗口开启章) } : {}),
+        ...(Number(d.首次入选章) > 0 ? { 首次入选章: Number(d.首次入选章) } : {}),
+        ...(Number(d.落空章数) > 0 ? { 落空章数: Number(d.落空章数) } : {}),
+      })),
+    };
+  }
+  return r;
+}
+
+function normArchive(raw: any): 历史档案 {
+  if (!obj(raw)) return 空历史档案();
+  const fates = arr(raw.角色命运).map(x => 规范化命运(x)).filter((x: 角色命运) => !!x.角色ID);
+  const logs = Array.isArray(raw.归档记录)
+    ? raw.归档记录.filter(obj).map((x: any) => ({ 类型: str(x.类型), 名称: str(x.名称), 楼层: num(x.楼层), 原因: str(x.原因) })).slice(-200)
+    : [];
+  return {
+    伏笔: arr(raw.伏笔).map(x => 规范化条目<伏笔>(取层('伏笔'), x)),
+    冲突: arr(raw.冲突).map(x => 规范化条目<冲突>(取层('冲突'), x)),
+    弧线: arr(raw.弧线).map(x => 规范化条目<弧线>(取层('弧线'), x)),
+    章回: arr(raw.章回).map(normChapter).filter((x): x is 章回 => !!x),
+    ...(fates.length ? { 角色命运: fates } : {}),
+    归档记录: logs,
+  };
+}
+
+function normPending(raw: any): 待读项[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(obj).map((x: any) => ({
+    记忆引用: str(x.记忆引用, true).toUpperCase(), 理由: str(x.理由), 目标: str(x.目标),
+    入队楼层: num(x.入队楼层), 已读次数: num(x.已读次数),
+  })).filter(x => !!x.记忆引用);
+}
+
+function normAudit(raw: any): 记忆审计 | null {
+  if (!obj(raw)) return null;
+  return {
+    楼层: num(raw.楼层), 请求条数: num(raw.请求条数), 读到条数: num(raw.读到条数),
+    缺失: strArr(raw.缺失, false, true), 歧义: strArr(raw.歧义, false, true),
+    索引外: strArr(raw.索引外, false, true), 扫描书: strArr(raw.扫描书, false, true),
+    索引条数: num(raw.索引条数), 纪要字数: num(raw.纪要字数), 失败原因: str(raw.失败原因),
     ...(raw.来源 === 'ACU' || raw.来源 === '内置记忆' || raw.来源 === '无' ? { 来源: raw.来源 } : {}),
-    ...(raw.召回模式 === '全量' || raw.召回模式 === '本地BM25' || raw.召回模式 === '向量混合'
-      ? { 召回模式: raw.召回模式 }
-      : {}),
-    时间: Number(raw.时间) || 0,
-    ...(Array.isArray(raw.主AI召回) ? { 主AI召回: 数组(raw.主AI召回) } : {}),
+    ...(raw.召回模式 === '全量' || raw.召回模式 === '本地BM25' || raw.召回模式 === '向量混合' ? { 召回模式: raw.召回模式 } : {}),
+    时间: num(raw.时间),
+    ...(Array.isArray(raw.主AI召回) ? { 主AI召回: strArr(raw.主AI召回, false, true) } : {}),
   };
 }
 
-function 规范化指令(raw: any): 本幕指令 | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const 文本数组 = (值: unknown): string[] => (Array.isArray(值) ? 值.map(x => String(x ?? '')).filter(Boolean) : []);
+function normOrder(raw: any): 本幕指令 | null {
+  if (!obj(raw)) return null;
+  const 文本数组 = strArr;
+  const prev = 文本数组(raw.前情);
+  const know = 规范化知情核对(raw.知情核对);
   return {
-    编号: Number(raw.编号) || 0,
-    节拍: 节拍列表.includes(raw.节拍) ? raw.节拍 : '阴影',
-    硬性要求: String(raw.硬性要求 ?? ''),
-    // 2026-11-12 硬约束通道: 与 本幕揭示/必须保留 同一条纪律 —— 它是**代码装配出来**的裁定,
-    // 丢了就等于"删楼回退重载后, 代码写死的收束/让步/纠偏全部消失", 回退反而放宽了规则。
-    // 只有非空才写, 保持老快照读回逐字一致(老快照没有这个键就不该凭空多出来)。
-    ...(文本数组(raw.硬约束).length > 0 ? { 硬约束: 文本数组(raw.硬约束) } : {}),
-    伏笔现场: String(raw.伏笔现场 ?? ''),
-    禁止事项: String(raw.禁止事项 ?? ''),
-    生成楼层: Number(raw.生成楼层) || 0,
-    核验升级次数: Number(raw.核验升级次数) || 0,
-    已跳过: !!raw.已跳过,
-    代码调整: 文本数组(raw.代码调整),
-    档位: Number(raw.档位) || 0,
-    红线: 文本数组(raw.红线),
-    // 纠偏: 这两个字段原先被迁移丢弃 → 删楼回退重载后, 演员的"本幕揭示/必须保留"约束会凭空消失。
-    // 它们是**代码装配出来**的硬约束(不是模型自由文本), 丢了就等于回退后放宽了规则。
-    本幕揭示: 文本数组(raw.本幕揭示),
-    必须保留: 文本数组(raw.必须保留),
-    ...(Array.isArray(raw.前情) && raw.前情.length > 0 ? { 前情: 文本数组(raw.前情) } : {}),
-    // 2026-11-13 P2 2.5 往返修复（需求方实测）: 规范化时 `'无'` 返回 null（那是**正确**的，
-    // 它是给"有事件"用的），但这里把它当成"没内容 → 不写这个键"，于是 '无' 整条消失、
-    // 读回变成 undefined → 提醒照响 —— 改动单轮对、跨轮失效。
-    // 所以三态要**原样保住**；但也**不许**写成 `必演: raw.必演 ?? null`（那会把脏值原样带进账本，
-    // 绕过规范化层的五个字段补全）。
-    //
-    // ⚠ **P7c 3a：`规范化必演` 已删（必演链作废）** —— 这里不再规范化，只做"有就原样带、没有就不写"。
-    // 理由：必演不再由代码产出（`构造本幕指令` 的 `必演: null`），但**老存档里还有**，
-    // 读回时不能把它丢掉（否则 `账本数据` 的 D21/证据回查会读到 undefined，判"没写"）。
-    // 这是**迁移保真**，不是"还在用必演"—— 老存档演完那一轮之后就不会再有新的了。
+    编号: num(raw.编号), 节拍: 节拍列表.includes(raw.节拍) ? raw.节拍 : '阴影',
+    硬性要求: str(raw.硬性要求), ...(文本数组(raw.硬约束).length > 0 ? { 硬约束: 文本数组(raw.硬约束) } : {}),
+    伏笔现场: str(raw.伏笔现场), 禁止事项: str(raw.禁止事项),
+    生成楼层: num(raw.生成楼层), 核验升级次数: num(raw.核验升级次数), 已跳过: !!raw.已跳过,
+    代码调整: strArr(raw.代码调整), 档位: num(raw.档位),
+    红线: strArr(raw.红线), 本幕揭示: strArr(raw.本幕揭示), 必须保留: strArr(raw.必须保留),
+    ...(Array.isArray(raw.前情) && raw.前情.length ? { 前情: prev } : {}),
     ...(raw.必演 === '无' ? { 必演: '无' } : raw.必演 ? { 必演: raw.必演 } : {}),
-    // 知情自查是模型写的话, 只在"重载快照后还看得见"这件事上有用; 丢了不会放宽任何规则
-    ...(规范化知情核对(raw.知情核对).length > 0 ? { 知情核对: 规范化知情核对(raw.知情核对) } : {}),
+    ...(know.length ? { 知情核对: know } : {}),
   };
 }
 
-/**
- * 把一份楼层快照(可能是旧格式)按当前结构重建。
- *
- * 三种"老账本没有这个字段"的处理各有理由, 不是随手补默认值:
- *   - 指标: 用 `规范化指标(snapshot.指标, data.伏笔)` —— 没有队列计数器时要用**现存伏笔**播种;
- *   - 伏笔.埋设章: 老账本(v1.0)只有 埋设层 → 回填当前章号, 不清空(指标账要靠它);
- *   - 已剧终/收官请求/待决死亡: 默认 false, 不伪造。
- */
-/**
- * 把一份楼层快照(可能是旧格式)按当前结构重建。
- *
- * 2026-11-12(架构深化 ①): 函数体只剩"遍历那张表" —— 每一行自己说清"怎么读回",
- * 不再在这里逐个赋值(以前那份 120 行的赋值清单是六份字段名单中的一份)。
- *
- * 三种"老账本没有这个字段"的处理仍然各有理由, 现在写在对应那行的 `读回` 里:
- *   - 指标: 用 `规范化指标(快照.指标, 已填.伏笔)` —— 没有队列计数器时要用**现存伏笔**播种;
- *   - 伏笔.埋设章: 老账本(v1.0)只有 埋设层 → 回填当前章号, 不清空(指标账要靠它);
- *   - 已剧终/收官请求/待决死亡: 默认 false, 不伪造。
- */
 export function sanitizeSnapshot(snapshot: Record<string, any>): 导演账本 {
   const data = emptyData();
-  const 源 = snapshot && typeof snapshot === 'object' ? snapshot : {};
-  for (const 行 of 账本字段表) (data as any)[行.键] = 行.读回(源, data);
+  const src = obj(snapshot) ? snapshot : {};
+  for (const r of 账本字段表) (data as any)[r.键] = r.读回(src, data);
   return data;
 }
