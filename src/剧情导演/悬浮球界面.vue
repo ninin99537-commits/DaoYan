@@ -1030,6 +1030,9 @@ const 面板 = 使用面板机制({
 });
 
 const {
+  rootEl,
+  panelRef,
+  headerEl,
   parentWin,
   theme,
   panelOpen,
@@ -1046,6 +1049,7 @@ const {
   贴球锚点,
   同步贴球锚点,
 } = 面板;
+void rootEl; void panelRef; void headerEl;
 
 const 收起中 = ref(false);
 let 收起定时器: ReturnType<typeof setTimeout> | null = null;
@@ -1338,7 +1342,18 @@ function 伏笔证据组(s: 伏笔): { 类: string; 列: 证据引用[] }[] {
 function 剧透交互(可点: boolean, 折叠: boolean, 键: string) {
   if (!可点) return {};
   const 触发 = () => 点开(键);
-  return { role: 'button', tabindex: 0, title: 揭开提示(折叠), onClick: 触发, 'onKeydown.enter.prevent': 触发, 'onKeydown.space.prevent': 触发 };
+  return {
+    role: 'button',
+    tabindex: 0,
+    title: 揭开提示(折叠),
+    onClick: 触发,
+    onKeydown: (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        触发();
+      }
+    },
+  };
 }
 
 const 防剧透开关 = computed(() => ({ 防剧透伏笔: 设置.value.导演.防剧透伏笔, 防剧透章回: 设置.value.导演.防剧透章回 }));
@@ -1478,17 +1493,29 @@ function 折头(键: string) {
     tabindex: 0,
     'aria-expanded': 展开集.value.includes(键),
     onClick: () => 切展开(键),
-    'onKeydown.enter.prevent': () => 切展开(键),
-    'onKeydown.space.prevent': () => 切展开(键),
+    onKeydown: (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        切展开(键);
+      }
+    },
   };
 }
 function 下拉项(应用: () => void) {
   return {
     onClick: () => 选下拉(应用),
-    'onKeydown.enter.prevent': () => 选下拉(应用),
-    'onKeydown.space.prevent': () => 选下拉(应用),
-    'onKeydown.down.prevent': (e: KeyboardEvent) => 移到相邻项(e, 1),
-    'onKeydown.up.prevent': (e: KeyboardEvent) => 移到相邻项(e, -1),
+    onKeydown: (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        选下拉(应用);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        移到相邻项(e, 1);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        移到相邻项(e, -1);
+      }
+    },
   };
 }
 const 名单配置 = computed(() => [

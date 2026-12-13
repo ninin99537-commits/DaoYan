@@ -15,7 +15,7 @@ import { useHost } from './host';
 import { createTextFilter } from '../共用/楼层标签过滤';
 import './悬浮球界面';
 
-export const 构建标记 = 'daoyan-2026-12-12-7b00d180-极限瘦身';
+export const 构建标记 = 'daoyan-2026-12-13-3f6c5eca-修复悬浮球ref';
 
 setActivePinia(pinia);
 captureConsole();
