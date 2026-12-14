@@ -949,7 +949,9 @@
                 </ul>
               </div>
             </div>
-            <textarea v-model="标签列表文本" class="dj-input" rows="3" placeholder="一行一条，如&#10;thinking&#10;aftertalk"></textarea>
+            <textarea v-model="标签列表文本" class="dj-input" rows="3" placeholder="一行一条，标签名或 /正则/标志，如&#10;thinking&#10;aftertalk&#10;/【系统】[\s\S]*?【\/系统】/g"></textarea>
+            <p class="dj-hint">支持直接写标签名，或写 <code>/正则/标志</code>（可混写；只读模式下正则有捕获组时优先取括号内内容）。</p>
+            <p v-if="标签正则错误.length" class="dj-err-line"><span>以下正则语法无效（将跳过）：{{ 标签正则错误.map(e => `${e.raw}（${e.error}）`).join('；') }}</span></p>
           </div>
         </section>
       </main>
@@ -988,6 +990,7 @@ import { remove本幕指令, renew本幕指令, sync编剧备忘, 平静前指�
 import { 列出导演条目, 清空导演条目 } from './世界书落点';
 import { 使用面板机制 } from '../共用/面板机制';
 import { 解析名单 } from '../共用/世界书排除';
+import { 规范标签规则项, 校验标签规则 } from '../共用/楼层标签过滤';
 import { 伏笔状态列表, 冲突阶段列表, 弧线阶段列表, 偏离度列表, 记忆来源列表, 节拍列表, 类型列表, 裂缝阶段列表, 两难状态列表, 倒计时状态列表, 错位状态列表, 因果债状态列表, 暴露阶段列表, 诱惑状态列表, 局势退路状态列表, type 死亡抉择, type 判据, type 伏笔, type 证据引用, type 章义务, type 裂缝阶段, type 两难状态, type 倒计时状态, type 错位状态, type 因果债状态, type 暴露阶段, type 诱惑状态, type 局势退路状态 } from './schema';
 import { 解析记忆接口配置, 读记忆运行状态, 重置记忆失败状态, 中止内置记忆压缩, 手动补压区间内置记忆, 停止手动补压, type 记忆运行状态, type 补压进度 } from './导演记忆';
 import { 读向量运行状态, 重置向量失败状态, 读向量缓存条数, 清空向量缓存, type 向量运行状态 } from './记忆向量';
@@ -1922,9 +1925,10 @@ const 控制台文本 = computed(() => consoleStore.lines.map(l => `[${new Date(
 const 标签列表文本 = computed({
   get: () => (设置.value.标签.列表 ?? []).join('\n'),
   set: v => {
-    设置.value.标签.列表 = 解析名单(String(v ?? ''));
+    设置.value.标签.列表 = 解析名单(String(v ?? '')).map(规范标签规则项).filter(Boolean);
   },
 });
+const 标签正则错误 = computed(() => 校验标签规则(设置.value.标签?.列表));
 const 世界书排除文本 = computed({
   get: () => (设置.value.导演.世界书排除 ?? []).join('\n'),
   set: v => {
