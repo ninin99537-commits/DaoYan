@@ -15,7 +15,7 @@ import { useHost } from './host';
 import { createTextFilter } from '../共用/楼层标签过滤';
 import './悬浮球界面';
 
-export const 构建标记 = 'daoyan-2026-12-17-ad317f33-原生扩展宿主+原生注入/事件';
+export const 构建标记 = 'daoyan-2026-12-14-1674db80-楼层标签过滤+悬浮球ref';
 
 setActivePinia(pinia);
 captureConsole();

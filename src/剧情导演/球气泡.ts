@@ -8,8 +8,7 @@ const 与球间距 = 12;
 
 function 父文档(): Document | null {
   try {
-    if (window.parent !== window) return window.parent.document;
-    return window.document;
+    return window.parent !== window ? window.parent.document : null;
   } catch {
     return null;
   }

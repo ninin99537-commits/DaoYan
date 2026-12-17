@@ -1,6 +1,6 @@
 # 剧情导演
 
-SillyTavern 原生第三方扩展（不再依赖酒馆助手脚本系统），专注**伏笔、冲突、节奏、挫折与反转**，与彼方/烟火解耦。
+酒馆助手剧情编排脚本，专注**伏笔、冲突、节奏、挫折与反转**，与彼方/烟火解耦。
 
 ## 核心机制
 
@@ -24,25 +24,4 @@ SillyTavern 原生第三方扩展（不再依赖酒馆助手脚本系统），�
 
 ## 安装
 
-剧情导演现在是 **SillyTavern 原生扩展**。
-
-### 本地安装
-
-```bash
-pnpm build
-pnpm install:daoyan
-```
-
-`pnpm install:daoyan` 会把 `dist/剧情导演/{index.js,manifest.json}` 复制到 SillyTavern 的 `public/scripts/extensions/third-party/daoyan/`。默认找同级目录 `../SillyTavern`，也可用 `SILLYTAVERN_DIR` 或第一个参数指定酒馆根目录。装完刷新酒馆页面，在「扩展」里确认「剧情导演」已启用。
-
-> 从酒馆助手脚本版切换过来时，请停用旧的「剧情导演」脚本，避免两个悬浮球同时出现。设置、聊天快照、楼层变量都存放在酒馆原生变量里（`extension_settings.variables.global` / `chat_metadata.variables` / `message.variables`），老数据无需迁移。
-
-### 从 GitHub 安装（发布后）
-
-在 SillyTavern 的「扩展 → 安装扩展」里填 `https://github.com/ninin99537-commits/DaoYan`。发布脚本会在发布仓根目录写入 `manifest.json`，其中的 `js` 指向 `dist/剧情导演/index.js`。
-
-### 本地开发
-
-改完代码跑 `pnpm build && pnpm install:daoyan`，然后刷新酒馆页面。原生扩展不走酒馆助手的实时监听热重载。
-
-更新日志见 [CHANGELOG.md](./CHANGELOG.md)。
+运行 `pnpm build` 生成 `dist/剧情导演/index.js`，全文粘贴进酒馆助手新建脚本启用。更新日志见 [CHANGELOG.md](./CHANGELOG.md)。
