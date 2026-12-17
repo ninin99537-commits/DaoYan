@@ -47,6 +47,10 @@ $(() => {
       zIndex: String(层序.球iframe),
     })
     .appendTo('body');
+  const styleCopyTimers: Array<ReturnType<typeof window.setTimeout>> = [];
+  const clearStyleCopyTimers = () => {
+    while (styleCopyTimers.length > 0) window.clearTimeout(styleCopyTimers.pop());
+  };
   $app.on('load', () => {
     const iframeEl = $app[0] as HTMLIFrameElement;
     const nestedDoc = iframeEl.contentDocument;
@@ -55,11 +59,22 @@ $(() => {
     app.mount(nestedDoc.body);
     壳的app.set(iframeEl, app);
     iframeEl.style.pointerEvents = 'auto';
-    window.setTimeout(() => copyStylesTo(nestedDoc), 300);
-    window.setTimeout(() => copyStylesTo(nestedDoc), 1200);
+    clearStyleCopyTimers();
+    styleCopyTimers.push(
+      window.setTimeout(() => copyStylesTo(nestedDoc), 300),
+      window.setTimeout(() => copyStylesTo(nestedDoc), 1200),
+    );
   });
   $(window).on('pagehide', () => {
+    clearStyleCopyTimers();
     app.unmount();
     $app.remove();
+    document.getElementById('dj-orb-force-style')?.remove();
+    try {
+      const pdoc = window.parent !== window ? window.parent.document : null;
+      if (pdoc) {
+        ['dj-toast-style', 'dj-toast-stack', 'dj-toast-anchor', 'dj-orb-tip'].forEach(id => pdoc.getElementById(id)?.remove());
+      }
+    } catch { /* 忽略父文档清理异常 */ }
   });
 });

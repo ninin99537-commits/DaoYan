@@ -2,7 +2,7 @@ import { setActivePinia } from 'pinia';
 import { pinia } from './pinia';
 import { getSettings, 旧版残留键, 清掉旧版残留键, 迁移故事类型名 } from './settings';
 import { 清空导演条目 } from './世界书落点';
-import { captureConsole, useDeathStore, useDebugStore, useStateStore, 读离线状态 } from './state';
+import { captureConsole, restoreConsole, useDeathStore, useDebugStore, useStateStore, 读离线状态 } from './state';
 import { 熔断可放行, 熔断冷却毫秒, 裁剪聊天内置记忆, 读玩家纸条 } from './运行状态';
 import { updateDirector, 中止导演推进 } from './update';
 import { 中止内置记忆压缩, 重置记忆失败状态, 裁剪待合并内置记忆 } from './导演记忆';
@@ -15,7 +15,7 @@ import { useHost } from './host';
 import { createTextFilter } from '../共用/楼层标签过滤';
 import './悬浮球界面';
 
-export const 构建标记 = 'daoyan-2026-12-14-1674db80-楼层标签过滤+悬浮球ref';
+export const 构建标记 = 'daoyan-2026-12-17-0a3e4c13-控制台接管防重+样式定时器清理';
 
 setActivePinia(pinia);
 captureConsole();
@@ -89,23 +89,30 @@ async function handleMessageReceived(message_id: number) {
 
 $(() => {
   const timers: Record<'tick' | 'del', ReturnType<typeof setTimeout> | null> = { tick: null, del: null };
+  let bootReadTimer: ReturnType<typeof setTimeout> | null = null;
+  let bootCleanupTimer: ReturnType<typeof setTimeout> | null = null;
   const clearTimer = (...kinds: ('tick' | 'del')[]) => { for (const k of kinds) if (timers[k]) { clearTimeout(timers[k]!); timers[k] = null; } };
+  const eventDisposers: Array<() => void> = [];
+  const registerDisposer = (handle: unknown) => {
+    if (typeof handle === 'function') eventDisposers.push(handle as () => void);
+    else if (handle && typeof (handle as { stop?: unknown }).stop === 'function') eventDisposers.push(() => (handle as { stop: () => void }).stop());
+  };
   const events = useHost().events;
 
-  events.onMessageReceived((message_id: number) => {
+  registerDisposer(events.onMessageReceived((message_id: number) => {
     clearTimer('tick');
     timers.tick = setTimeout(() => { timers.tick = null; handleMessageReceived(message_id).catch(e => console.error('[剧情导演] 消息处理失败:', e)); }, 2600);
-  });
+  }));
 
-  events.onMessageDeleted(() => {
+  registerDisposer(events.onMessageDeleted(() => {
     clearTimer('tick', 'del');
     楼层待重载 = true;
     中止内置记忆压缩('楼层已删除');
     try { 裁剪内置记忆至(useHost().chat.lastMessageId()); } catch {}
     timers.del = setTimeout(() => { timers.del = null; 重载账本态(); }, 2000);
-  });
+  }));
 
-  events.onMessageSwiped((messageId?: number) => {
+  registerDisposer(events.onMessageSwiped((messageId?: number) => {
     clearTimer('tick', 'del');
     中止内置记忆压缩('楼层已切换滑动版本');
     try {
@@ -113,20 +120,30 @@ $(() => {
       if (标 > 0) 裁剪内置记忆至(标 - 1);
     } catch {}
     重载账本态();
-  });
+  }));
 
   let lastChatId = 取当前聊天ID();
-  events.onChatChanged((new_chat_id: string) => {
+  registerDisposer(events.onChatChanged((new_chat_id: string) => {
     if (lastChatId === new_chat_id) return;
     lastChatId = new_chat_id;
     clearTimer('tick', 'del');
     中止事前校准('已切换聊天'); 中止导演推进('已切换聊天'); 中止内置记忆压缩('已切换聊天');
     重置记忆失败状态(); 重置向量失败状态();
     重载账本态(true);
-  });
+  }));
 
   const disposeAbortGate = useHost().preSend?.installAbortGate?.() ?? (() => {});
-  $(window).on('pagehide', () => disposeAbortGate());
+  $(window).on('pagehide', () => {
+    if (bootReadTimer) { clearTimeout(bootReadTimer); bootReadTimer = null; }
+    if (bootCleanupTimer) { clearTimeout(bootCleanupTimer); bootCleanupTimer = null; }
+    clearTimer('tick', 'del');
+    try { 中止事前校准('页面卸载'); 中止导演推进('页面卸载'); 中止内置记忆压缩('页面卸载'); } catch {}
+    try { disposeAbortGate(); } catch {}
+    while (eventDisposers.length > 0) {
+      try { eventDisposers.pop()?.(); } catch {}
+    }
+    restoreConsole();
+  });
 
   let 事前校准进行中 = false;
   const 生成前处理 = async (type?: unknown, options?: any, dryRun?: unknown) => {
@@ -171,9 +188,10 @@ $(() => {
       }
     } catch (error) { console.error('[剧情导演] 生成前处理失败(本次生成照常放行):', error); }
   };
-  (events.onGenerationAfterCommandsLast ?? events.onGenerationAfterCommands)(生成前处理);
+  registerDisposer((events.onGenerationAfterCommandsLast ?? events.onGenerationAfterCommands)(生成前处理));
 
-  setTimeout(() => {
+  bootReadTimer = setTimeout(() => {
+    bootReadTimer = null;
     try {
       const store = useStateStore(), meta = useHost().vars.get({ type: 'chat' })?.['剧情导演'];
       if (Array.isArray(meta?.快照楼层) && meta.快照楼层.length && !store.data.章回 && !(store.data.伏笔?.length ?? 0)) {
@@ -182,7 +200,8 @@ $(() => {
     } catch {}
   }, 3000);
 
-  setTimeout(() => {
+  bootCleanupTimer = setTimeout(() => {
+    bootCleanupTimer = null;
     try {
       if (getSettings().启用导演) return;
       void 清空导演条目().then(({ 删掉, 疑似 }) => {

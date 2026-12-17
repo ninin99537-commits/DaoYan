@@ -123,9 +123,10 @@ function createTavernHost(): Host {
     chat: {
       messages: (r, o) => getChatMessages(r, o), lastMessageId: () => getLastMessageId(),
       currentChatId: () => tryOr(() => SillyTavern.getCurrentChatId(), null),
-      isGroupChat: () => tryOr(() => !!(SillyTavern as any)?.getContext?.()?.groupId, false),
+      isGroupChat: () => tryOr(() => Boolean(getStContext()?.groupId ?? (SillyTavern as any)?.groupId), false),
       recallPlot: messageId => tryOr(() => {
-        const 楼 = (SillyTavern as any)?.getContext?.()?.chat?.[messageId];
+        const chatArr = getStContext()?.chat ?? (SillyTavern as any)?.chat;
+        const 楼 = Array.isArray(chatArr) ? chatArr[messageId] : undefined;
         const 原文 = 楼?.qrf_plot ?? 楼?.qrf_plot_tasks?.plotTask_merged_recall ?? 楼?.qrf_plot_tasks?.plot_task_recall;
         return typeof 原文 === 'string' ? 原文 : '';
       }, ''),
@@ -136,7 +137,12 @@ function createTavernHost(): Host {
       onMessageSwiped: l => eventOn(tavern_events.MESSAGE_SWIPED, l),
       onChatChanged: l => eventOn(tavern_events.CHAT_CHANGED, l),
       onGenerationAfterCommands: l => eventOn(tavern_events.GENERATION_AFTER_COMMANDS, l),
-      onGenerationAfterCommandsLast: l => tryOr(() => (typeof eventMakeLast === 'function' ? eventMakeLast(tavern_events.GENERATION_AFTER_COMMANDS, l) : eventOn(tavern_events.GENERATION_AFTER_COMMANDS, l)), eventOn(tavern_events.GENERATION_AFTER_COMMANDS, l)),
+      onGenerationAfterCommandsLast: l => {
+        if (typeof eventMakeLast === 'function') {
+          try { return eventMakeLast(tavern_events.GENERATION_AFTER_COMMANDS, l); } catch {}
+        }
+        return eventOn(tavern_events.GENERATION_AFTER_COMMANDS, l);
+      },
       onGenerationStopped: l => eventOn(tavern_events.GENERATION_STOPPED, l),
     },
     preSend: createHostPreSend(),
