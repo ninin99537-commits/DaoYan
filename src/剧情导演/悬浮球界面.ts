@@ -11,9 +11,11 @@ const SRCDOC = `<!DOCTYPE html><html><head><style>*,*::before,*::after{box-sizin
 function copyStylesTo(nestedDoc: Document) {
   const existing = new Set([...nestedDoc.head.querySelectorAll('style')].map(style => style.textContent));
   document.head.querySelectorAll('style').forEach(style => {
-    if (style.textContent && !existing.has(style.textContent)) {
-      nestedDoc.head.appendChild(style.cloneNode(true));
-    }
+    const 文本 = style.textContent ?? '';
+    if (!文本 || existing.has(文本)) return;
+    // 原生扩展与酒馆共用同一个 document.head：只搬导演自己的样式，别把别的扩展/酒馆主题样式搬进面板 iframe。
+    const 是导演样式 = style.id.startsWith('dj-') || 文本.includes('.dj-') || 文本.includes('djToast');
+    if (是导演样式) nestedDoc.head.appendChild(style.cloneNode(true));
   });
 }
 
@@ -61,5 +63,13 @@ $(() => {
   $(window).on('pagehide', () => {
     app.unmount();
     $app.remove();
+    const 文档们 = new Set<Document>([document]);
+    try { if (window.parent !== window) 文档们.add(window.parent.document); } catch { /* 忽略跨域父文档 */ }
+    for (const doc of 文档们) {
+      try {
+        doc.getElementById('dj-orb-force-style')?.remove();
+        ['dj-toast-style', 'dj-toast-stack', 'dj-toast-anchor', 'dj-orb-tip'].forEach(id => doc.getElementById(id)?.remove());
+      } catch { /* 忽略清理异常 */ }
+    }
   });
 });
