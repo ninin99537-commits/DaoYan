@@ -1,11 +1,10 @@
 import { useHost } from './host';
 import { buildInjectionPrompt, build本幕指令 } from './prompts';
 import type { Settings, 导演账本 } from './schema';
-import { WORLDBOOK_ENTRY_NAME } from './state';
 import { 读离线状态, 读玩家纸条 } from './运行状态';
 import { 判定台上, type 台上结论 } from './台上';
 import { toastWarning } from './toast';
-import { is导演条目, 有账本事实, 错误文本, 解析事实层落点, 清理别处的副本, 列出疑似旧条目 } from './世界书落点';
+import { WORLDBOOK_ENTRY_NAME, is导演条目, 有账本事实, 错误文本, 解析事实层落点, 清理别处的副本, 列出疑似旧条目 } from './世界书落点';
 import { 串行写世界书 } from '../共用/世界书锁';
 
 export { is导演条目, 有账本事实, 错误文本, 解析事实层落点 } from './世界书落点';
@@ -38,8 +37,8 @@ export async function sync编剧备忘(data: 导演账本, enabled: boolean, set
       if (existing) {
         const 目标名 = sanitizeEntryName(existing.name || WORLDBOOK_ENTRY_NAME);
         const 防递归齐 = existing.recursion?.prevent_incoming === true && existing.recursion?.prevent_outgoing === true && (existing.recursion?.delay_until ?? null) === null;
-        if (existing.name === 目标名 && existing.content === content && 防递归齐 && (!('extra' in existing) || existing.extra?.daoyan === true)) return;
-        await useHost().worldbook.update(名, wb => wb.map(e => (is导演条目(e) ? { ...e, name: sanitizeEntryName(e.name || WORLDBOOK_ENTRY_NAME), content, recursion: 防递归 } : e)));
+        if (existing.name === 目标名 && existing.content === content && existing.enabled === true && 防递归齐 && (!('extra' in existing) || existing.extra?.daoyan === true)) return;
+        await useHost().worldbook.update(名, wb => wb.map(e => (is导演条目(e) ? { ...e, name: sanitizeEntryName(e.name || WORLDBOOK_ENTRY_NAME), content, enabled: true, recursion: 防递归, extra: { ...(e.extra ?? {}), daoyan: true } } : e)));
       } else {
         try {
           const 疑似 = (await 列出疑似旧条目()).filter(项 => 项.书 === 名);
@@ -47,7 +46,7 @@ export async function sync编剧备忘(data: 导演账本, enabled: boolean, set
             warned疑似旧条目 = true;
             console.warn(`[剧情导演] 「${名}」里还有 ${疑似.length} 条疑似旧版命名的条目(如 ${疑似[0].条目}) —— 插件不再自动删, 会与新条目同时注入, 建议手动清理`);
           }
-        } catch {}
+        } catch { /* ignore */ }
         await useHost().worldbook.create(名, [{
           name: WORLDBOOK_ENTRY_NAME, content, enabled: true, probability: 100,
           strategy: { type: 'constant', keys: [], keys_secondary: { logic: 'not_any', keys: [] }, scan_depth: 'same_as_global' },
@@ -94,7 +93,7 @@ export function 台上文本(data: 导演账本 | null | undefined, settings: Se
 }
 
 export const 应注入的指令文本 = (data: 导演账本 | null | undefined, settings: Settings, 暂停注入: boolean): string => 台上文本(data, settings, 暂停注入).文本;
-const 撤指令 = (): void => { injected = false; try { useHost().inject.uninject([指令注入ID]); } catch {} };
+const 撤指令 = (): void => { injected = false; try { useHost().inject.uninject([指令注入ID]); } catch { /* ignore */ } };
 const 注指令 = (content: string, 失败文案: string): void => {
   ACT_INJECTION.content = content;
   try { useHost().inject.inject([ACT_INJECTION]); injected = true; } catch (error) { console.warn(`[剧情导演] ${失败文案}:`, error); }
@@ -116,4 +115,4 @@ export function sync本幕指令(data: 导演账本 | null | undefined, settings
 }
 
 export const remove本幕指令 = (): void => { lastContent = ''; 撤指令(); };
-export const renew本幕指令 = (data: 导演账本 | null | undefined, settings: Settings, 暂停注入: boolean): void => { lastContent = ''; injected = false; sync本幕指令(data, settings, 暂停注入); };
+export const renew本幕指令 = (data: 导演账本 | null | undefined, settings: Settings, 暂停注入: boolean): void => { 撤指令(); lastContent = ''; sync本幕指令(data, settings, 暂停注入); };

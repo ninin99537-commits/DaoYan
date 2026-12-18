@@ -2,6 +2,7 @@ import { fetchEmbeddings, 构造向量端点 } from './api';
 import type { EmbeddingApiConfig, Settings, 导演账本, 导演记忆条 } from './schema';
 import { 归一引用 } from './记忆检索';
 import { 推导角色定位 } from './账本数据';
+import { 混合算法打分 } from './混合召回';
 
 export const 动态目录上限 = 250;
 export const 近期保底条数 = 150;
@@ -35,7 +36,7 @@ export function 创建冷却状态机(阈值: number, 冷却毫秒: number): 冷
 
 export function 中止请求控制器(ctrl: AbortController | null, 日志?: string): null {
   if (!ctrl) return null;
-  try { ctrl.abort(); if (日志) console.info(日志); } catch {}
+  try { ctrl.abort(); if (日志) console.info(日志); } catch { /* ignore */ }
   return null;
 }
 
@@ -54,74 +55,9 @@ export function 记忆检索文本(条: 导演记忆条): string {
   return [条.时间跨度, 角色 ? `角色:${角色}` : '', 条.概览, 条.事实卡].filter(Boolean).join('｜');
 }
 
-export function 混合分词(text: string): string[] {
-  const s = String(text ?? '').trim();
-  if (!s) return [];
-  const tokens: string[] = [];
-  for (const m of s.matchAll(/[a-zA-Z0-9_]+/g)) {
-    const w = m[0].toLowerCase();
-    if (w.length >= 2 || /^\d+$/.test(w)) tokens.push(w);
-  }
-  for (const m of s.matchAll(/[\u4e00-\u9fff]+/g)) {
-    const seg = m[0];
-    if (seg.length === 1) tokens.push(seg);
-    else for (let i = 0; i < seg.length - 1; i++) tokens.push(seg.slice(i, i + 2));
-  }
-  return tokens;
-}
-
-export function 计算BM25得分(查询词: string[], 文档词列表: string[][]): number[] {
-  const N = 文档词列表.length;
-  if (!N || !查询词.length) return new Array(N).fill(0);
-  const 去重查询词 = [...new Set(查询词)];
-  const 查询集 = new Set(去重查询词);
-  const df = new Map<string, number>();
-  let totalLen = 0;
-  const docTfs = 文档词列表.map(words => {
-    totalLen += words.length;
-    const tf = new Map<string, number>();
-    for (const w of words) tf.set(w, (tf.get(w) ?? 0) + 1);
-    for (const w of tf.keys()) if (查询集.has(w)) df.set(w, (df.get(w) ?? 0) + 1);
-    return tf;
-  });
-  const avgdl = totalLen / N || 1;
-  return docTfs.map((tfMap, i) => {
-    let score = 0;
-    const dl = 文档词列表[i].length;
-    for (const term of 去重查询词) {
-      const tf = tfMap.get(term) ?? 0;
-      if (!tf) continue;
-      const nq = df.get(term) ?? 0;
-      score += Math.log(1 + (N - nq + 0.5) / (nq + 0.5)) * ((tf * 2.5) / (tf + 1.5 * (0.25 + 0.75 * (dl / avgdl))));
-    }
-    return score;
-  });
-}
-
-export function 本地相关性打分(早期列表: 导演记忆条[], 查询: 动态召回查询): Map<string, number> {
-  const 结果 = new Map<string, number>();
-  if (!早期列表.length) return 结果;
-  const 角色权重表 = new Map<string, number>();
-  for (const [原始名, 原始权] of Object.entries(查询.角色权重 ?? {})) {
-    const 名 = String(原始名 ?? '').trim(), 权 = Number(原始权);
-    if (名.length >= 2 && Number.isFinite(权) && 权 > 0) 角色权重表.set(名, 权);
-  }
-  const 活跃角色集 = new Set<string>([...(查询.活跃角色 ?? []).map(x => String(x ?? '').trim()).filter(x => x.length >= 2), ...角色权重表.keys()]);
-  const 完整查询 = [String(查询.查询文本 ?? ''), [...活跃角色集].join(' ')].filter(Boolean).join('\n');
-  const bm25s = 计算BM25得分(混合分词(完整查询), 早期列表.map(条 => 混合分词(记忆检索文本(条))));
-  for (let i = 0; i < 早期列表.length; i++) {
-    const 条 = 早期列表[i];
-    const 命中权重们: number[] = [];
-    for (const 角色 of 条.涉及角色 ?? []) {
-      const 名 = String(角色 ?? '').trim();
-      if (名.length < 2) continue;
-      if (角色权重表.has(名)) 命中权重们.push(角色权重表.get(名)!);
-      else if (活跃角色集.has(名) || 完整查询.includes(名)) 命中权重们.push(6.0);
-    }
-    命中权重们.sort((a, b) => b - a);
-    结果.set(归一引用(条.编码), (bm25s[i] ?? 0) + 命中权重们.slice(0, 3).reduce((a, b) => a + b, 0));
-  }
-  return 结果;
+export function 本地相关性打分(早期列表: 导演记忆条[], 查询: 动态召回查询, 账本?: 导演账本): Map<string, number> {
+  if (!早期列表.length) return new Map<string, number>();
+  return 混合算法打分(早期列表, 查询, 账本).分表;
 }
 
 export function 余弦相似度(a: ArrayLike<number>, b: ArrayLike<number>): number {
@@ -129,7 +65,8 @@ export function 余弦相似度(a: ArrayLike<number>, b: ArrayLike<number>): num
   let dot = 0, na = 0, nb = 0;
   for (let i = 0; i < a.length; i++) { const x = a[i], y = b[i]; dot += x * y; na += x * x; nb += y * y; }
   const denom = Math.sqrt(na) * Math.sqrt(nb);
-  return denom > 0 ? dot / denom : 0;
+  const res = denom > 0 ? dot / denom : 0;
+  return Number.isFinite(res) ? res : 0;
 }
 
 export function RRF融合(排名列表们: { 编码们: string[]; 权重?: number }[], k = 60): Map<string, number> {
@@ -145,7 +82,7 @@ const 按分降序 = (列表: 导演记忆条[], 分表: Map<string, number>, �
   [...列表].sort((a, b) => (分表.get(归一引用(b.编码)) ?? 缺省) - (分表.get(归一引用(a.编码)) ?? 缺省) || b.结束楼层 - a.结束楼层);
 
 export function 挑选动态索引目录(
-  全量列表: 导演记忆条[], 查询?: 动态召回查询, 选项: { 上限?: number; 近期保底?: number; 向量分?: Map<string, number> } = {},
+  全量列表: 导演记忆条[], 查询?: 动态召回查询, 选项: { 上限?: number; 近期保底?: number; 向量分?: Map<string, number>; 账本?: 导演账本 } = {},
 ): 动态目录结果 {
   const 上限 = Math.max(1, 选项.上限 ?? 动态目录上限);
   if (全量列表.length <= 上限) return { 目录: 全量列表, 模式: '全量', 早期召回数: 0, 向量命中数: 0 };
@@ -167,9 +104,11 @@ export function 挑选动态索引目录(
   let 动态选中: 导演记忆条[] = [];
 
   if (动态名额 > 0 && 候选早期.length) {
-    const 本地分 = 本地相关性打分(候选早期, 查询 ?? { 查询文本: '', 活跃角色: [] });
+    const 本地结果 = 混合算法打分(候选早期, 查询 ?? { 查询文本: '', 活跃角色: [] }, 选项.账本);
+    const 本地分 = 本地结果.分表;
     if (有向量) {
-      const 本地排 = 按分降序(候选早期.filter(x => (本地分.get(归一引用(x.编码)) ?? 0) > 0), 本地分).map(x => 归一引用(x.编码));
+      const 有信号 = 本地结果.候选们.filter(c => c.实体分 + c.bm25分 + c.概念分 + c.图谱分 > 0).map(c => c.条);
+      const 本地排 = 按分降序(有信号.length ? 有信号 : 候选早期.filter(x => (本地分.get(归一引用(x.编码)) ?? 0) > 0), 本地分).map(x => 归一引用(x.编码));
       const 向量排 = 按分降序(候选早期.filter(x => (向量分!.get(归一引用(x.编码)) ?? -1) > 0), 向量分!, -1).map(x => 归一引用(x.编码));
       向量命中数 = 向量排.length;
       动态选中 = 按分降序(候选早期, RRF融合([{ 编码们: 向量排, 权重: 1.15 }, { 编码们: 本地排, 权重: 1.0 }])).slice(0, 动态名额);
@@ -309,7 +248,7 @@ const 取向量存储 = (): 向量存储 => (当前向量存储 ??= typeof (glob
 export const 注入向量存储供测试 = (store: 向量存储 | null): void => { 当前向量存储 = store; };
 export const 向量缓存键 = (模型: string, 条: 导演记忆条): string => `${String(模型 ?? '').trim()}::${记忆文本指纹(记忆检索文本(条))}`;
 export const 读向量缓存条数 = async (): Promise<number> => { try { return await 取向量存储().count(); } catch { return 0; } };
-export const 清空向量缓存 = async (): Promise<void> => { try { await 取向量存储().clear(); } catch {} };
+export const 清空向量缓存 = async (): Promise<void> => { try { await 取向量存储().clear(); } catch { /* ignore */ } };
 
 const 向量冷却 = 创建冷却状态机(向量失败熔断阈值, 向量失败冷却毫秒);
 let 向量补算进行中 = false;
@@ -345,7 +284,8 @@ export async function 后台补算记忆向量(
     const 键们 = 条目们.map(条 => 向量缓存键(配置.模型, 条));
     const 已有 = await store.getBatch(键们);
     if (controller.signal.aborted) return 0;
-    const 缺失 = 条目们.map((条, i) => ({ 条, key: 键们[i] })).filter(x => !已有.has(x.key));
+    const 见过键 = new Set<string>();
+    const 缺失 = 条目们.map((条, i) => ({ 条, key: 键们[i] })).filter(x => !已有.has(x.key) && !见过键.has(x.key) && (见过键.add(x.key), true));
     if (!缺失.length) return 0;
     const 本轮待补 = 选项.放宽上限 ? 缺失 : 缺失.slice(-单轮补算上限);
     const 请求 = 选项.请求器 ?? ((texts, cfg, reqOpts) => fetchEmbeddings(texts, cfg, { 超时覆盖毫秒: Math.max(Number(cfg.超时毫秒) || 15000, 25000), signal: reqOpts?.signal }));
@@ -384,18 +324,20 @@ export async function 后台补算记忆向量(
 }
 
 export async function 计算早期向量相似度(
-  早期列表: 导演记忆条[], 查询文本: string, 配置: EmbeddingApiConfig | undefined, 选项: { 请求器?: 向量请求器 } = {},
+  早期列表: 导演记忆条[], 查询文本: string, 配置: EmbeddingApiConfig | undefined, 选项: { 请求器?: 向量请求器; signal?: AbortSignal } = {},
 ): Promise<Map<string, number>> {
   const 空 = new Map<string, number>();
-  if (!向量配置可用(配置) || !早期列表.length || !String(查询文本 ?? '').trim() || 读向量运行状态().冷却中) return 空;
+  if (选项.signal?.aborted || !向量配置可用(配置) || !早期列表.length || !String(查询文本 ?? '').trim() || 读向量运行状态().冷却中) return 空;
   try {
     const 键们 = 早期列表.map(条 => 向量缓存键(配置!.模型, 条));
     const 已缓存 = await 取向量存储().getBatch(键们);
+    if (选项.signal?.aborted) return 空;
     const 缺失条目 = 早期列表.filter((_, i) => !已缓存.has(键们[i]));
-    if (缺失条目.length) void 后台补算记忆向量(缺失条目, 配置!, { ...选项, 忽略失败计数: 已缓存.size > 0 });
+    if (缺失条目.length) void 后台补算记忆向量(缺失条目, 配置!, { 请求器: 选项.请求器, 忽略失败计数: 已缓存.size > 0 });
     if (!已缓存.size) return 空;
-    const 请求 = 选项.请求器 ?? ((texts, cfg) => fetchEmbeddings(texts, cfg));
-    const [queryVecRaw] = await 请求([String(查询文本).slice(0, 2000)], 配置!);
+    const 请求 = 选项.请求器 ?? ((texts, cfg, reqOpts) => fetchEmbeddings(texts, cfg, { signal: reqOpts?.signal }));
+    const [queryVecRaw] = await 请求([String(查询文本).slice(0, 2000)], 配置!, { signal: 选项.signal });
+    if (选项.signal?.aborted) return 空;
     if (!Array.isArray(queryVecRaw) || !queryVecRaw.length) throw new Error('查询向量返回为空');
     const queryVec = Float32Array.from(queryVecRaw);
     向量冷却.清零();
@@ -403,6 +345,7 @@ export async function 计算早期向量相似度(
     早期列表.forEach((条, i) => { const vec = 已缓存.get(键们[i]); if (vec) 分表.set(归一引用(条.编码), 余弦相似度(queryVec, vec)); });
     return 分表;
   } catch (error) {
+    if (选项.signal?.aborted) return 空;
     const msg = error instanceof Error ? error.message : String(error);
     向量冷却.记失败(msg);
     console.warn('[剧情导演·记忆向量] 向量召回失败，本轮已自动退回本地 BM25:', msg);

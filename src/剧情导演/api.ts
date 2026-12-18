@@ -45,7 +45,7 @@ function formatHttpErr(status: number, body: string): string {
     const d = JSON.parse(body);
     const detail = d?.error?.message ?? d?.message;
     if (detail) msg = String(detail).slice(0, 300);
-  } catch {}
+  } catch { /* ignore */ }
   return `${status}: ${msg || '未知错误'}`;
 }
 
@@ -67,7 +67,7 @@ function extractToolPayload(calls: any): string {
             if (v && typeof v === 'object') return JSON.stringify(v);
           }
         }
-      } catch {}
+      } catch { /* ignore */ }
       return s;
     }
     if (raw && typeof raw === 'object') return JSON.stringify(raw);
@@ -78,10 +78,11 @@ function extractToolPayload(calls: any): string {
 function pickContent(choice: any): string {
   const tp = extractToolPayload(choice?.message?.tool_calls);
   const c = choice?.message?.content;
-  let text = '';
-  if (typeof c === 'string' && c) text = c;
-  else if (Array.isArray(c)) text = c.map((p: any) => (typeof p === 'string' ? p : p?.text ?? p?.content ?? '')).filter(Boolean).join('');
-  else text = [choice?.text, choice?.message?.text, choice?.message?.content_text].find(v => typeof v === 'string' && v) ?? '';
+  const text = typeof c === 'string' && c
+    ? c
+    : Array.isArray(c)
+      ? c.map((p: any) => (typeof p === 'string' ? p : p?.text ?? p?.content ?? '')).filter(Boolean).join('')
+      : [choice?.text, choice?.message?.text, choice?.message?.content_text].find(v => typeof v === 'string' && v) ?? '';
   return tp && !text.includes('{') ? tp : (text || tp);
 }
 
@@ -100,9 +101,9 @@ const isConnErr = (e: unknown): boolean =>
     e instanceof Error ? `${e.name} ${e.message}` : String(e),
   );
 
-const reqCtx = (): string => {
-  const { 模型, 最大token } = getSettings().接口;
-  return `模型=${模型 || '(未选)'}, 最大token=${最大token}`;
+const reqCtx = (模型?: string, 最大token?: number): string => {
+  const main = getSettings().接口;
+  return `模型=${(模型 ?? main.模型) || '(未选)'}, 最大token=${最大token ?? main.最大token}`;
 };
 
 const policyHint = (msg: string): string =>
@@ -141,8 +142,9 @@ export async function fetchModelList(configOverride?: Pick<ApiConfig, '地址' |
   if (直连 && (configOverride ? true : !直连降级)) {
     let res: Response;
     try {
-      res = await fetch(`${base}/models`, { headers: authHeaders(密钥) });
+      res = await withTimeout(undefined, 30_000, '获取模型列表超时(30 秒)', s => fetch(`${base}/models`, { headers: authHeaders(密钥), signal: s }));
     } catch (e) {
+      if (e instanceof Error && e.message.includes('超时')) throw e;
       throw Error('无法连接到接口地址, 请检查地址是否正确或接口是否允许跨域(CORS)', { cause: e });
     }
     if (!res.ok) throw Error(`获取模型列表失败 (${formatHttpErr(res.status, await res.text())})`);
@@ -196,7 +198,7 @@ async function parseChatJson(res: Response): Promise<string> {
   return content;
 }
 
-async function readSse(res: Response): Promise<string> {
+async function readSse(res: Response, ctx?: string): Promise<string> {
   if (!res.ok) {
     const errText = formatHttpErr(res.status, await res.text());
     throw Error(`请求失败 (${errText})${policyHint(errText)}`);
@@ -220,7 +222,7 @@ async function readSse(res: Response): Promise<string> {
           if (frag) tools.set(i, (tools.get(i) ?? '') + frag);
         }
       }
-    } catch {}
+    } catch { /* ignore */ }
   };
   for (;;) {
     const { done, value } = await reader.read();
@@ -239,7 +241,7 @@ async function readSse(res: Response): Promise<string> {
     throw Error(
       reasoning
         ? `响应中没有找到有效的正文内容。模型只返回了推理内容(${reasoning.length} 字)而没有正文, 请调大「最大输出Token」。`
-        : `响应中没有找到有效的正文内容(${reqCtx()})。请检查模型名是否正确、是否支持当前参数。`,
+        : `响应中没有找到有效的正文内容(${ctx ?? reqCtx()})。请检查模型名是否正确、是否支持当前参数。`,
     );
   }
   return content;
@@ -284,9 +286,9 @@ export async function chatCompletion(messages: ChatMessage[], options: ChatOptio
           });
         } catch (e) {
           if (sig?.aborted || (e instanceof Error && e.name === 'AbortError')) throw e;
-          throw Error(`无法连接到接口地址(${reqCtx()}), 请检查地址是否正确、或该接口是否允许浏览器跨域(CORS)`, { cause: e });
+          throw Error(`无法连接到接口地址(${reqCtx(模型, 最大token)}), 请检查地址是否正确、或该接口是否允许浏览器跨域(CORS)`, { cause: e });
         }
-        return 流式 ? readSse(res) : parseChatJson(res);
+        return 流式 ? readSse(res, reqCtx(模型, 最大token)) : parseChatJson(res);
       });
     } catch (e) {
       if (sig?.aborted || !isConnErr(e)) throw e;
@@ -315,7 +317,7 @@ export async function chatCompletion(messages: ChatMessage[], options: ChatOptio
         res = await proxyFn(body, s);
       } catch (e) {
         if (sig?.aborted || (e instanceof Error && e.name === 'AbortError')) throw e;
-        throw Error(`无法连接到酒馆后端转发接口(${reqCtx()})`, { cause: e });
+        throw Error(`无法连接到酒馆后端转发接口(${reqCtx(模型, 最大token)})`, { cause: e });
       }
       return parseChatJson(res);
     });
@@ -325,7 +327,7 @@ export async function chatCompletion(messages: ChatMessage[], options: ChatOptio
   if (msgs[msgs.length - 1]?.role === 'user') userInput = msgs.pop()!.content;
   const genId = `daoyan_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   logReq('酒馆转发', chars, 最大token, 流式, tag);
-  const stop = () => { try { useHost().model.stop(genId); } catch {} };
+  const stop = () => { try { useHost().model.stop(genId); } catch { /* ignore */ } };
   const cancel = new Promise<never>((_, rej) => sig?.addEventListener('abort', () => rej(Error('用户已中断本次导演推进')), { once: true }));
   sig?.addEventListener('abort', stop, { once: true });
   活跃酒馆转发计数++;
@@ -342,7 +344,7 @@ export async function chatCompletion(messages: ChatMessage[], options: ChatOptio
     const tp = typeof res === 'object' && res !== null ? extractToolPayload((res as { tool_calls?: any }).tool_calls) : '';
     const content = tp && !rawContent.includes('{') ? tp : (rawContent || tp);
     if (!content) {
-      throw Error(`响应中没有找到有效的正文内容(${reqCtx()})。可能是推理模型把最大输出Token用尽(无正文), 或模型不支持当前参数。请调大「最大输出Token」或更换模型后重试。`);
+      throw Error(`响应中没有找到有效的正文内容(${reqCtx(模型, 最大token)})。可能是推理模型把最大输出Token用尽(无正文), 或模型不支持当前参数。请调大「最大输出Token」或更换模型后重试。`);
     }
     return content;
   } catch (e) {
@@ -352,7 +354,7 @@ export async function chatCompletion(messages: ChatMessage[], options: ChatOptio
       throw Error(`生成超时(可能是模型思维链/推理过长或接口负载高)。调小「最大输出Token」后重试。原始错误: ${e.message}`, { cause: e });
     }
     const msg = e instanceof Error ? e.message : String(e);
-    throw Error(`通过酒馆服务器请求失败(${reqCtx()}): ${msg}${policyHint(msg)}`, { cause: e });
+    throw Error(`通过酒馆服务器请求失败(${reqCtx(模型, 最大token)}): ${msg}${policyHint(msg)}`, { cause: e });
   } finally {
     活跃酒馆转发计数 = Math.max(0, 活跃酒馆转发计数 - 1);
     sig?.removeEventListener('abort', stop);

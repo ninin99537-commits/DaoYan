@@ -86,7 +86,7 @@ export function 是保护角色(角色ID: string, 保护名单: string[]): boole
   if (!ID) return false;
   return 保护名单.some(原名 => {
     const 名 = String(原名 ?? '').trim();
-    return !!名 && (名 === ID || (ID.startsWith(名) && /^[\s(（\[【<《·・/|｜,，、:：-]/.test(ID.substring(名.length))));
+    return !!名 && (名 === ID || (ID.startsWith(名) && /^[\s(（[【<《·・/|｜,，、:：-]/.test(ID.substring(名.length))));
   });
 }
 
@@ -101,19 +101,21 @@ export const 会出手的阶段: 冲突阶段[] = ['升级', '僵持', '决战']
 export const 收束预算场 = 8;
 const 威慑停用词 = new Set(['底层', '低层', '低层级', '底层势力', '低层级势力', '外围势力', '基层势力', '普通', '一般', '常规', '人员', '人物', '势力', '对象', '对手', '角色', '所有', '一切', '各种', '各类', '其他', '其余', '之流', '手下', '下属', '分子', '群体', '组织', '部门', '机构']);
 
+export function 提取威慑关键词(文本: string): string[] {
+  const out: string[] = [];
+  for (const 粗 of String(文本 ?? '').trim().split(/[、，,；;。/|\s及与和等或（）()「」【】]+/)) {
+    const 词 = 粗.replace(/^(普通|一般|底层|低层|低层级|外围|基层|各类|各种)/, '').replace(/(等|之流|势力|人员|人物)$/, '').trim();
+    if (词.length < 2 || 威慑停用词.has(词)) continue;
+    out.push(词);
+    if (词.length >= 4) { const 尾 = 词.substring(词.length - 2); if (!威慑停用词.has(尾)) out.push(尾); }
+  }
+  return [...new Set(out)];
+}
+
 function 命中有效势位威慑(条: 冲突, 势位列: 势位与威望[] | undefined): boolean {
   const 有效 = (势位列 ?? []).filter(项 => 项 && 项.状态 !== '失效');
   const 目标文本 = `${String(条.名 ?? '').trim()} ${String(条.对立面 ?? '').trim()}`.trim();
-  if (!有效.length || !目标文本) return false;
-  for (const 项 of 有效) {
-    for (const 粗 of String(项.威慑对象 ?? '').trim().split(/[、，,；;。/|\s及与和等或（）()「」【】]+/)) {
-      const 词 = 粗.replace(/^(普通|一般|底层|低层|低层级|外围|基层|各类|各种)/, '').replace(/(等|之流|势力|人员|人物)$/, '').trim();
-      if (词.length < 2 || 威慑停用词.has(词)) continue;
-      if (目标文本.includes(词)) return true;
-      if (词.length >= 4) { const 尾 = 词.substring(词.length - 2); if (!威慑停用词.has(尾) && 目标文本.includes(尾)) return true; }
-    }
-  }
-  return false;
+  return 有效.length > 0 && !!目标文本 && 有效.some(项 => 提取威慑关键词(项.威慑对象).some(词 => 目标文本.includes(词)));
 }
 
 export function 该催对手行动(条: 冲突, 账本: Pick<导演账本, '伏笔'> & Partial<Pick<导演账本, '势位与威望'>>, 当前幕: number): boolean {
@@ -146,7 +148,9 @@ function 规范化对象(raw: any): any {
   const out: Record<string, any> = {};
   for (const [键, 值] of Object.entries(raw)) {
     if (值 === undefined || 值 === null) continue;
-    out[键] = Array.isArray(值) ? 规范化对象数组(值) : typeof 值 === 'object' ? 规范化对象(值) : typeof 值 === 'number' || typeof 值 === 'boolean' ? 值 : String(值);
+    out[键] = Array.isArray(值)
+      ? 值.map(x => (x === null || x === undefined ? null : typeof x === 'object' ? 规范化对象(x) : typeof x === 'number' || typeof x === 'boolean' ? x : String(x))).filter(x => x !== null)
+      : typeof 值 === 'object' ? 规范化对象(值) : typeof 值 === 'number' || typeof 值 === 'boolean' ? 值 : String(值);
   }
   return Object.keys(out).length ? out : null;
 }
@@ -182,11 +186,6 @@ export function 归档终态<T extends Record<string, any>>(列表: T[], 定义:
   const 活跃: T[] = [], 归档: T[] = [];
   for (const 条目 of 列表) (定义.终态(条目) ? 归档 : 活跃).push(条目);
   return { 活跃, 归档, 超出工作集: [] };
-}
-
-export function 淘汰<T extends Record<string, any>>(列表: T[], 定义: 账本层定义): T[] {
-  const { 活跃, 归档 } = 归档终态(列表, 定义);
-  return [...活跃, ...归档];
 }
 
 export const 节拍枚举: 节拍[] = 节拍列表;

@@ -1,7 +1,7 @@
 // 剧情导演 · 镜头外推进：低频挑选少数关键 NPC 并复用同一次导演调用
 import { 离场命运状态, type 导演账本, type 角色命运 } from './schema';
 import { 取命运, 证据统计 } from './证据链';
-import { 取不知情说法, type 不知情表 } from './知情';
+import { 取不知情说法, 同名角色, type 不知情表 } from './知情';
 import { 推导角色定位, 是过客角色 } from './账本数据';
 
 export const 镜头外间隔幕数 = 5;
@@ -27,11 +27,11 @@ function 提取目标(命: 角色命运): string[] {
 
 export function 挑镜头外候选(输入: 镜头外输入): 镜头外候选[] {
   const { 账本, 当前幕 } = 输入;
-  const 在场 = new Set((输入.在场 ?? []).map(名 => String(名 ?? '').trim()).filter(Boolean));
+  const 在场 = [...(输入.在场 ?? []), 账本.当前视角, 账本.续演视角].map(名 => String(名 ?? '').trim()).filter(Boolean);
   const 候选: { 项: 镜头外候选; 定位权重: number; 离场: boolean; 久: number }[] = [];
   for (const 命 of 账本.角色命运 ?? []) {
     const id = String(命.角色ID ?? '').trim();
-    if (!id || 是过客角色(命, 账本) || 命.状态 === '死亡' || 在场.has(id)) continue;
+    if (!id || 是过客角色(命, 账本) || 命.状态 === '死亡' || 在场.some(名 => 同名角色(名, id))) continue;
     const 目标 = 提取目标(命);
     if (目标.length === 0) continue;
     const 上次幕 = Number(命.最后推进幕) || 0;

@@ -3,8 +3,9 @@ import { 提示档列表, 提示档默认, 迁移旧提示档 } from './toast';
 import type { 书纲 } from './书纲';
 import _ from 'lodash';
 
-const 限幅数 = (默认: number, 最小: number, 最大: number) => z.coerce.number().default(默认).transform(v => _.clamp(v, 最小, 最大));
-const 限幅整数 = (默认: number, 最小: number, 最大: number) => z.coerce.number().default(默认).transform(v => Math.max(最小, Math.min(最大, Math.round(v))));
+const 安全数 = (默认: number) => z.preprocess(v => (v === '' || v === null || v === undefined ? 默认 : Number.isFinite(Number(v)) ? Number(v) : 默认), z.number()).default(默认);
+const 限幅数 = (默认: number, 最小: number, 最大: number) => 安全数(默认).transform(v => _.clamp(v, 最小, 最大));
+const 限幅整数 = (默认: number, 最小: number, 最大: number) => 安全数(默认).transform(v => Math.max(最小, Math.min(最大, Math.round(v))));
 const 布尔 = (默认: boolean) => z.boolean().default(默认);
 const 串列 = (默认: string[] = []) => z.array(z.string()).default(默认);
 const 接口基础字段 = { 地址: z.string().default(''), 密钥: z.string().default(''), 模型: z.string().default(''), 模型列表: 串列() };
@@ -22,12 +23,28 @@ export type 记忆来源 = (typeof 记忆来源列表)[number];
 
 export const MemoryApiConfigSchema = z.object({
   独立配置: 布尔(false), ...接口基础字段, 流式: 布尔(false), 直连跟随主接口: 布尔(true), 直连: 布尔(true), 温度: 限幅数(0.2, 0, 2),
-  最大token: z.coerce.number().default(0).transform(v => (!Number.isFinite(v) || v <= 0 ? 0 : Math.max(512, Math.min(131072, Math.round(v))))),
+  最大token: 安全数(0).transform(v => (v <= 0 ? 0 : Math.max(512, Math.min(131072, Math.round(v))))),
 }).prefault({});
 export type MemoryApiConfig = z.infer<typeof MemoryApiConfigSchema>;
 
 export const EmbeddingApiConfigSchema = z.object({ 启用: 布尔(false), ...接口基础字段, 超时毫秒: 限幅整数(15000, 2000, 60000) }).prefault({});
 export type EmbeddingApiConfig = z.infer<typeof EmbeddingApiConfigSchema>;
+
+export const DecisionApiConfigSchema = z.object({
+  启用: 布尔(false),
+  地址: z.string().default('https://generativelanguage.googleapis.com/v1beta/decisions'),
+  密钥: z.string().default(''),
+  模型: z.string().default('gemini-decision-2'),
+  超时秒数: 限幅整数(15, 3, 60),
+  事前校准门控: 布尔(true),
+  记忆精排: 布尔(true),
+  记忆最低分: 限幅数(2.0, 0.5, 3.0),
+  前置决策: 布尔(true),
+  后置质检: 布尔(true),
+  质检处置: z.enum(['仅告警', '自动拦截']).default('仅告警').catch('仅告警'),
+  拦截阈值: 限幅数(0.78, 0.5, 0.98),
+}).prefault({});
+export type DecisionApiConfig = z.infer<typeof DecisionApiConfigSchema>;
 
 export const 类型列表 = ['不限', '密室困局', '远行寻物', '许愿的代价', '无妄之灾', '人生转折', '冤家搭档', '查案追凶', '装傻反杀', '规矩压人', '能力惹祸'] as const;
 export type 故事类型 = (typeof 类型列表)[number];
@@ -38,11 +55,11 @@ export const 故事类型旧名: Record<string, 故事类型> = {
 
 export const SettingsSchema = z.object({
   启用导演: 布尔(true), 真实命运模式: z.boolean().optional(),
-  接口: ApiConfigSchema, 接口预设: z.record(z.string(), ApiConfigSchema).default({}), 记忆接口: MemoryApiConfigSchema, 向量接口: EmbeddingApiConfigSchema,
+  接口: ApiConfigSchema, 接口预设: z.record(z.string(), ApiConfigSchema).default({}), 记忆接口: MemoryApiConfigSchema, 向量接口: EmbeddingApiConfigSchema, 决策: DecisionApiConfigSchema,
   导演: z.object({
     自动接管: 布尔(true), 平静模式: 布尔(false), 事前校准: 布尔(false), 事前校准超时毫秒: 限幅整数(8000, 2000, 20000),
     提示条: z.preprocess(迁移旧提示档, z.enum(提示档列表).default(提示档默认)),
-    更新频率: z.coerce.number().default(1).transform(v => Math.max(1, Math.round(v))),
+    更新频率: 安全数(1).transform(v => Math.max(1, Math.round(v))),
     快照保留份数: 限幅整数(30, 1, 100), 强度档位: 限幅整数(3, 1, 4),
     类型: z.enum(类型列表).default('不限').catch('不限'), 偏离度: z.enum(偏离度列表).default('关闭'),
     接管轮数: 限幅整数(接管轮数默认, 1, 20), 连续高阈值: 限幅整数(连续高阈值默认, 1, 10), 连续低阈值: 限幅整数(连续低阈值默认, 1, 10),
@@ -50,8 +67,8 @@ export const SettingsSchema = z.object({
     读取最近回复数: 限幅整数(3, 1, 20), 读取世界书: 布尔(true), 读取全局世界书: 布尔(false), 世界书排除: 串列(),
     记忆来源: z.enum(记忆来源列表).default('自动').catch('自动'), 记忆压缩批大小: 限幅整数(2, 1, 6),
     注入世界书条目: 布尔(true), 保护角色: 串列(), 预填充: 布尔(false),
-  }).prefault({}).transform(d => ({ ...d, 防剧透伏笔: d.防剧透伏笔 ?? d.防剧透 ?? true, 防剧透章回: d.防剧透章回 ?? d.防剧透 ?? true })),
-  标签: z.object({ 模式: z.enum(['排除', '只读']).default('排除'), 列表: 串列(['aftertalk']) }).prefault({}),
+  }).prefault({}).transform(({ 防剧透, ...d }) => ({ ...d, 防剧透伏笔: d.防剧透伏笔 ?? 防剧透 ?? true, 防剧透章回: d.防剧透章回 ?? 防剧透 ?? true })),
+  标签: z.object({ 模式: z.enum(['排除', '只读']).default('排除').catch('排除'), 列表: 串列(['aftertalk']) }).prefault({}),
 }).prefault({});
 export type Settings = z.infer<typeof SettingsSchema>;
 
@@ -257,11 +274,11 @@ export const 统计键列表 = ['引擎调用次数', '最后调用', '连续被
 export const 空统计 = (): 导演账本['统计'] => Object.fromEntries(统计键列表.map(键 => [键, 键.endsWith('冲突') || 键.endsWith('必演') ? '' : 0])) as 导演账本['统计'];
 export const 核验键列表 = ['总', '未执行', '世界事实总', '世界事实兑现', '矛盾轮'] as const;
 
-export interface 导演记忆条 { 编码: string; 起始楼层: number; 结束楼层: number; 时间跨度: string; 概览: string; 事实卡: string; 涉及角色?: string[]; }
+export interface 导演记忆条 { 编码: string; 起始楼层: number; 结束楼层: number; 时间跨度: string; 概览: string; 事实卡: string; 涉及角色?: string[]; 概念?: string[]; 钩子?: string[]; 显著度?: 'milestone' | 'high' | 'normal' | 'low'; }
 export interface 待读项 { 记忆引用: string; 理由: string; 目标: string; 入队楼层: number; 已读次数: number; }
 export interface 记忆审计 {
   楼层: number; 请求条数: number; 读到条数: number; 缺失: string[]; 歧义: string[]; 索引外: string[]; 扫描书: string[];
-  索引条数: number; 纪要字数: number; 失败原因: string; 来源?: 'ACU' | '内置记忆' | '无'; 召回模式?: '全量' | '本地BM25' | '向量混合'; 主AI召回?: string[]; 时间: number;
+  索引条数: number; 纪要字数: number; 失败原因: string; 来源?: 'ACU' | '内置记忆' | '无'; 召回模式?: '全量' | '本地BM25' | '向量混合' | '决策精排'; 主AI召回?: string[]; 预调档条数?: number; 决策精排命中?: number; 时间: number;
 }
 
 export const 节拍列表: 节拍[] = ['受挫', '小胜', '阴影', '反转', '兑现伏笔', '高潮', '余波', '日常'];

@@ -6,7 +6,7 @@ export type 不知情表 = Map<string, string[]>;
 
 const 角色主干名 = (名: string) => String(名 ?? '').replace(/[（(][^）)]*[）)]/g, '').trim();
 
-function 同名角色(a: string, b: string): boolean {
+export function 同名角色(a: string, b: string): boolean {
   const x = String(a ?? '').trim();
   const y = String(b ?? '').trim();
   if (!x || !y) return false;
@@ -66,25 +66,19 @@ export function 解析不知情(信息边界: string): 不知情表 {
     const 匹配 = 行.match(/^【([^】]{1,24})】\s*(.+)$/);
     if (!匹配) continue;
     const 角色 = 匹配[1].trim();
-    const 句们 = 匹配[2].split(/[，,。；;]/).map(句 => 句.trim()).filter(句 => 句.length >= 3);
-    if (!句们.length) continue;
-    const 已有 = 表.get(角色);
-    if (已有) 已有.push(...句们);
-    else 表.set(角色, 句们);
+    for (const 句 of 匹配[2].split(/[，,。；;]/).map(s => s.trim()).filter(s => s.length >= 3)) 追加不知情(表, 角色, 句);
   }
   return 表;
 }
 
 export function 取不知情说法(表: 不知情表 | undefined, 角色ID: string): string[] {
-  if (!表) return [];
   const 人 = String(角色ID ?? '').trim();
-  if (!人) return [];
-  const 直 = 表.get(人);
-  if (直) return 直;
+  if (!表 || !人) return [];
+  const 结果: string[] = [];
   for (const [键, 值] of 表) {
-    if (同名角色(键, 人)) return 值;
+    if (同名角色(键, 人)) for (const 句 of 值) if (!结果.includes(句)) 结果.push(句);
   }
-  return [];
+  return 结果;
 }
 
 export function 渲染证据来源(
@@ -96,7 +90,7 @@ export function 渲染证据来源(
     '【自查"这件事他知道吗" —— 证据去哪找】',
     '按顺序找, 找到一条就够; 一条都没有 → 按「不知道」算, 不要编。',
     '1. 本轮正文(上面最近的回复): 他本人说过、做过、在场吗?',
-    `2. 记忆纪要里的 AM 条目(见上文): 哪一条写着他在场或被告知 —— 引用编号最有力${
+    `2. 记忆纪要里的记忆条目(见上文): 哪一条写着他在场或被告知 —— 引用编号最有力${
       已召回?.size ? `（本轮主 AI 已召回 ${已召回.size} 条）` : ''
     }。`,
   ];

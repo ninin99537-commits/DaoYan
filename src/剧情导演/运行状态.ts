@@ -76,7 +76,10 @@ export function saveMeta(meta: ChatMeta, 选项?: { 同步内置记忆?: 导演�
 export const 读历史档案池 = (): Record<string, unknown> =>
   读聊天键(历史档案池键, raw => (raw?.条目 && typeof raw.条目 === 'object' && !Array.isArray(raw.条目) ? raw.条目 : {}), () => ({}));
 
-function 规范化内置记忆列表(raw: unknown): 导演记忆条[] {
+const 合法显著度集 = new Set(['milestone', 'high', 'normal', 'low'] as const);
+const 去重短标签 = (raw: unknown): string[] => (Array.isArray(raw) ? [...new Set(raw.map(v => String(v ?? '').trim()).filter(Boolean))].slice(0, 5) : []);
+
+export function 规范化内置记忆列表(raw: unknown): 导演记忆条[] {
   if (!Array.isArray(raw)) return [];
   const out: 导演记忆条[] = [];
   for (const x of raw) {
@@ -85,17 +88,22 @@ function 规范化内置记忆列表(raw: unknown): 导演记忆条[] {
     if (!编码 || (!概览 && !事实卡)) continue;
     const 起始楼层 = Math.max(0, Number((x as any).起始楼层) || 0), 结束楼层 = Math.max(起始楼层, Number((x as any).结束楼层) || 0);
     const 角色 = Array.isArray((x as any).涉及角色) ? (x as any).涉及角色.map((r: unknown) => String(r ?? '').trim()).filter(Boolean) : [];
-    out.push({ 编码, 起始楼层, 结束楼层, 时间跨度: String((x as any).时间跨度 ?? '').trim(), 概览, 事实卡, ...(角色.length ? { 涉及角色: 角色 } : {}) });
+    const 概念 = 去重短标签((x as any).概念), 钩子 = 去重短标签((x as any).钩子);
+    const 显 = String((x as any).显著度 ?? '').trim().toLowerCase();
+    const 显著度 = 合法显著度集.has(显 as any) ? (显 as 导演记忆条['显著度']) : undefined;
+    out.push({ 编码, 起始楼层, 结束楼层, 时间跨度: String((x as any).时间跨度 ?? '').trim(), 概览, 事实卡, ...(角色.length ? { 涉及角色: 角色 } : {}), ...(概念.length ? { 概念 } : {}), ...(钩子.length ? { 钩子 } : {}), ...(显著度 ? { 显著度 } : {}) });
   }
   return out;
 }
 
 export function 内置记忆等价(a: 导演记忆条[] | undefined, b: 导演记忆条[] | undefined): boolean {
   const la = Array.isArray(a) ? a : [], lb = Array.isArray(b) ? b : [];
+  const 串 = (arr?: string[]) => arr?.join('\u0001') ?? '';
   return la.length === lb.length && la.every((x, i) =>
     x.编码 === lb[i].编码 && x.起始楼层 === lb[i].起始楼层 && x.结束楼层 === lb[i].结束楼层 &&
     x.时间跨度 === lb[i].时间跨度 && x.概览 === lb[i].概览 && x.事实卡 === lb[i].事实卡 &&
-    (x.涉及角色?.join('\u0001') ?? '') === (lb[i].涉及角色?.join('\u0001') ?? ''));
+    串(x.涉及角色) === 串(lb[i].涉及角色) && 串(x.概念) === 串(lb[i].概念) && 串(x.钩子) === 串(lb[i].钩子) &&
+    (x.显著度 ?? '') === (lb[i].显著度 ?? ''));
 }
 
 export const 读聊天内置记忆 = (): 导演记忆条[] => 读聊天键(内置记忆存储键, 规范化内置记忆列表, () => []);

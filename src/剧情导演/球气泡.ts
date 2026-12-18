@@ -57,10 +57,10 @@ function 确保气泡(doc: Document): HTMLElement {
     内容.id = 内容ID;
     const 引线 = doc.createElement('i');
     引线.id = 引线ID;
-    引线.style.cssText = `position:absolute;right:19.5px;top:100%;width:1px;height:${与球间距}px;background:var(${弹窗变量.border},${弹窗兜底配色.border});`;
+    引线.style.cssText = `position:absolute;left:50%;top:100%;width:1px;height:${与球间距}px;background:var(${弹窗变量.border},${弹窗兜底配色.border});`;
     const 端点 = doc.createElement('b');
     端点.id = 端点ID;
-    端点.style.cssText = `position:absolute;right:17.5px;top:calc(100% + ${与球间距 - 2}px);width:5px;height:5px;border-radius:50%;background:var(${弹窗变量.border},${弹窗兜底配色.border});`;
+    端点.style.cssText = `position:absolute;left:50%;top:calc(100% + ${与球间距 - 2}px);width:5px;height:5px;border-radius:50%;background:var(${弹窗变量.border},${弹窗兜底配色.border});`;
     气泡.append(内容, 引线, 端点);
     doc.body.appendChild(气泡);
   }
@@ -108,6 +108,7 @@ export function 显示气泡(文本: string, 球心?: { x: number; y: number }):
   const 球右 = x + 悬浮球直径 / 2;
   const 球顶 = y - 悬浮球直径 / 2;
   const 球底 = y + 悬浮球直径 / 2;
+  气泡.style.left = '0px'; 气泡.style.top = '0px';
   const 宽 = 气泡.offsetWidth || 210;
   const 高 = 气泡.offsetHeight || 48;
   const left = Math.min(Math.max(球右 - 宽, 8), Math.max(8, (win?.innerWidth ?? 1080) - 宽 - 8));
@@ -117,15 +118,17 @@ export function 显示气泡(文本: string, 球心?: { x: number; y: number }):
   top = Math.min(Math.max(top, 8), Math.max(8, (win?.innerHeight ?? 720) - 高 - 8));
   气泡.style.left = `${Math.round(left)}px`;
   气泡.style.top = `${Math.round(top)}px`;
+  const 引线左 = Math.min(Math.max(Math.round(x - left), 8), Math.max(8, 宽 - 8));
   const 引线 = doc.getElementById(引线ID) as HTMLElement | null;
   const 端点 = doc.getElementById(端点ID) as HTMLElement | null;
-  const 垂直偏移 = 朝下 ? 'auto' : `calc(100% + ${与球间距 - 2}px)`;
   if (引线) {
+    引线.style.left = `${引线左 - 0.5}px`;
     引线.style.top = 朝下 ? 'auto' : '100%';
     引线.style.bottom = 朝下 ? '100%' : 'auto';
   }
   if (端点) {
-    端点.style.top = 垂直偏移;
+    端点.style.left = `${引线左 - 2.5}px`;
+    端点.style.top = 朝下 ? 'auto' : `calc(100% + ${与球间距 - 2}px)`;
     端点.style.bottom = 朝下 ? `calc(100% + ${与球间距 - 2}px)` : 'auto';
   }
   气泡.style.opacity = '1';

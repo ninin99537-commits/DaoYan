@@ -145,6 +145,9 @@ export const 账本字段表: 账本字段行[] = [
         编码: str(x.编码, true).toUpperCase(), 起始楼层: num(x.起始楼层, 0), 结束楼层: num(x.结束楼层, 0),
         时间跨度: str(x.时间跨度, true), 概览: str(x.概览, true), 事实卡: str(x.事实卡, true),
         ...(nonEmpty(x.涉及角色) ? { 涉及角色: strArr(x.涉及角色, true) } : {}),
+        ...(nonEmpty(x.概念) ? { 概念: strArr(x.概念, true) } : {}),
+        ...(nonEmpty(x.钩子) ? { 钩子: strArr(x.钩子, true) } : {}),
+        ...(['milestone', 'high', 'normal', 'low'].includes(x.显著度) ? { 显著度: x.显著度 } : {}),
       })).filter((x: any) => x.编码 && (x.概览 || x.事实卡));
       return list.length ? list : undefined;
     },
@@ -183,7 +186,7 @@ export const 账本字段表: 账本字段行[] = [
   tensionRow('隐秘暴露', 规范化隐秘暴露, x => x.阶段 !== '已曝光'),
   tensionRow('诱惑交易', 规范化诱惑交易, x => x.状态 !== '已赎清' && x.状态 !== '已拒绝' && x.状态 !== '已两清'),
   tensionRow('局势退路', 规范化局势退路, x => x.状态 !== '已断绝'),
-  tensionRow('势位与威望', 规范化势位与威望),
+  tensionRow('势位与威望', 规范化势位与威望, x => x.状态 !== '失效'),
   listRow('反转记录', s => arr(s.反转记录).filter(x => x && (反转类型列表 as readonly string[]).includes(x.类型)).map(x => ({ 场: num(x.场), 类型: x.类型 })).slice(-20), { 进引擎: false }),
   strRow('续演视角'),
   strRow('当前视角'),
@@ -199,7 +202,7 @@ export const 账本字段表: 账本字段行[] = [
   { 键: '指标', 存: b => clone(b.指标 ?? 空指标()), 读回: (snapshot, data) => 规范化指标(snapshot.指标, data.伏笔), 进引擎: false },
   boolRow('已剧终'),
   boolRow('收官请求'),
-  { 键: '下一伏笔编号', 存: b => b.下一伏笔编号, 读回: (s, d) => Math.max(1, Number(s.下一伏笔编号) || (d.伏笔.reduce((m, x) => Math.max(m, x.编号), 0) + 1)), 进引擎: false },
+  { 键: '下一伏笔编号', 存: b => b.下一伏笔编号, 读回: (s, d) => Math.max(1, Number(s.下一伏笔编号) || ([...d.伏笔, ...(d.历史档案?.伏笔 ?? [])].reduce((m, x) => Math.max(m, x.编号), 0) + 1)), 进引擎: false },
   { 键: '下一指令编号', 存: b => b.下一指令编号, 读回: (s, d) => Math.max(1, Number(s.下一指令编号) || ((d.当前指令?.编号 ?? 0) + 1)), 进引擎: false },
   { 键: '已分析轮数', 存: b => b.已分析轮数, 读回: s => num(s.已分析轮数), 引擎键: '当前场', 引擎值: b => num(b.已分析轮数) },
   { 键: '平静场数', 存: b => b.平静场数 ?? 0, 读回: s => num(s.平静场数, 0), 进引擎: false },
@@ -319,9 +322,11 @@ function normAudit(raw: any): 记忆审计 | null {
     索引外: strArr(raw.索引外, false, true), 扫描书: strArr(raw.扫描书, false, true),
     索引条数: num(raw.索引条数), 纪要字数: num(raw.纪要字数), 失败原因: str(raw.失败原因),
     ...(raw.来源 === 'ACU' || raw.来源 === '内置记忆' || raw.来源 === '无' ? { 来源: raw.来源 } : {}),
-    ...(raw.召回模式 === '全量' || raw.召回模式 === '本地BM25' || raw.召回模式 === '向量混合' ? { 召回模式: raw.召回模式 } : {}),
+    ...(raw.召回模式 === '全量' || raw.召回模式 === '本地BM25' || raw.召回模式 === '向量混合' || raw.召回模式 === '决策精排' ? { 召回模式: raw.召回模式 } : {}),
     时间: num(raw.时间),
     ...(Array.isArray(raw.主AI召回) ? { 主AI召回: strArr(raw.主AI召回, false, true) } : {}),
+    ...(typeof raw.预调档条数 === 'number' && Number.isFinite(raw.预调档条数) ? { 预调档条数: num(raw.预调档条数, 0) } : {}),
+    ...(typeof raw.决策精排命中 === 'number' && Number.isFinite(raw.决策精排命中) ? { 决策精排命中: num(raw.决策精排命中, 0) } : {}),
   };
 }
 

@@ -18,7 +18,7 @@ export interface 台上输入 {
   待决死亡: boolean;
   平静模式: boolean;
   引擎暂停: boolean;
-  有指令: boolean;
+  有指令?: boolean;
   有契约: boolean;
   指令已跳过: boolean;
   平静前作废: boolean;
@@ -93,7 +93,6 @@ export function 空台上输入(): 台上输入 {
     待决死亡: false,
     平静模式: false,
     引擎暂停: false,
-    有指令: true,
     有契约: true,
     指令已跳过: false,
     平静前作废: false,

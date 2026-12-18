@@ -1,41 +1,31 @@
 // 剧情导演 · 世界书激活与求值读取（复用主 AI 激活机制与内置兜底）
 import { useHost } from './host';
 import { 取EJS模板环境, 组装求值上下文, 收集表格名, 求值条目文本, type 求值环境 } from '../共用/条目求值';
-import { 命中排除, 条目标签, 排除说明 } from '../共用/世界书排除';
+import { 命中排除, 条目标签, 排除说明, 是别的插件条目, 是某家的条目 } from '../共用/世界书排除';
 import { 候选世界书, 是索引条目, 是纪要条目, 是包裹条目, 纪要标题前缀 } from './记忆检索';
 
-const SELF_EXCLUDE_MARKS = ['【剧情导演】编剧备忘', '[剧情导演 · 编剧备忘]'];
 const 默认模板重试等待毫秒 = [500, 1000, 1500] as const;
 
-function 取消错误(): Error {
-  const error = Error('本轮已取消，中止世界书读取');
-  error.name = 'AbortError';
-  return error;
-}
+function 取消错误(): Error { const e = Error('本轮已取消，中止世界书读取'); e.name = 'AbortError'; return e; }
 
 async function 等或取消(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) throw 取消错误();
   if (!(ms > 0)) return;
   await new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(取消错误());
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
+    const onAbort = () => { clearTimeout(timer); reject(取消错误()); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
     signal?.addEventListener('abort', onAbort, { once: true });
   });
   if (signal?.aborted) throw 取消错误();
 }
 
 function 关键词命中(text: string, key: unknown): boolean {
-  if (key instanceof RegExp) {
-    try { return key.test(text); } catch { return false; }
-  }
+  if (key instanceof RegExp) { try { return key.test(text); } catch { return false; } }
   const 词 = String(key ?? '').trim();
-  return Boolean(词) && text.toLowerCase().includes(词.toLowerCase());
+  if (!词) return false;
+  const 正则 = /^\/(.+)\/([a-z]*)$/i.exec(词);
+  if (正则) { try { return new RegExp(正则[1], 正则[2]).test(text); } catch { /* ignore */ } }
+  return text.toLowerCase().includes(词.toLowerCase());
 }
 
 function 提取关键词列表(entry: any): unknown[] {
@@ -101,8 +91,8 @@ export interface WorldbookReadOptions {
 
 export async function getActiveWorldbookText(scanText: string, options: WorldbookReadOptions = {}): Promise<string> {
   const 环境 = 导演求值环境();
-  const excludes = [...(options.excludeNames ?? []), ...SELF_EXCLUDE_MARKS].map(s => String(s).trim()).filter(Boolean);
-  const isExcluded = (entry: any) => Boolean(entry && (entry?.extra?.daoyan === true || 命中排除(entry, excludes)));
+  const excludes = (options.excludeNames ?? []).map(s => String(s).trim()).filter(Boolean);
+  const isExcluded = (entry: any) => Boolean(entry && (是别的插件条目(entry, '剧情导演') || 是某家的条目(entry, '剧情导演') || 命中排除(entry, excludes)));
   const 排除挡掉: string[] = [];
   let 跳过ACU纪要数 = 0;
 
@@ -129,11 +119,13 @@ export async function getActiveWorldbookText(scanText: string, options: Worldboo
 
   const activatedAll: any[] = [];
   for (const name of names) {
+    if (options.signal?.aborted) throw 取消错误();
     let activated: any[];
     try {
       activated = 主AI可用 ? ((await env.getWorldInfoActivatedData(name, scanText)) || []) : await 内置激活(name, scanText);
-    } catch {
-      continue;
+    } catch (error) {
+      if (主AI可用) console.warn(`[剧情导演] 主 AI 激活世界书「${name}」失败，已回退内置激活:`, error);
+      activated = await 内置激活(name, scanText);
     }
     for (const entry of activated) {
       if (!entry || entry.disable || entry.enabled === false || !entry.content) continue;
@@ -158,6 +150,7 @@ export async function getActiveWorldbookText(scanText: string, options: Worldboo
   const loggedMissingTables = new Set<string>();
   const lines: string[] = [];
   for (const entry of activatedAll) {
+    if (options.signal?.aborted) throw 取消错误();
     const label = 条目标签(entry);
     for (const table of 收集表格名([entry.content])) {
       if (!ctx.sheets.some(sheet => sheet.name === table) && !loggedMissingTables.has(table)) {

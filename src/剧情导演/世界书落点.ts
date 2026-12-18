@@ -1,7 +1,8 @@
 import { useHost } from './host';
-import { WORLDBOOK_ENTRY_NAME } from './state';
 import type { 导演账本 } from './schema';
+import { 串行写世界书 } from '../共用/世界书锁';
 
+export const WORLDBOOK_ENTRY_NAME = '【剧情导演】编剧备忘';
 export interface 疑似旧条目 { 书: string; 条目: string; 原因: string; }
 export interface 事实层落点 { 名: string; 来源: string; }
 
@@ -34,7 +35,7 @@ export function 错误文本(error: unknown): string {
   const 任意 = error as any;
   if (任意 && typeof 任意 === 'object') {
     if (typeof 任意.message === 'string' && 任意.message) return 任意.message;
-    try { const 串 = JSON.stringify(任意); if (串 && 串 !== '{}') return 串; } catch {}
+    try { const 串 = JSON.stringify(任意); if (串 && 串 !== '{}') return 串; } catch { /* ignore */ }
     return `[无法序列化的对象 ${Object.prototype.toString.call(任意)}]`;
   }
   return String(error);
@@ -47,14 +48,15 @@ const 读可读条目 = async (名: string | null | undefined): Promise<Worldboo
 
 function 收集候选世界书(含全局: boolean): Set<string> {
   const 候选 = new Set<string>();
-  try { const 绑定 = useHost().worldbook.boundNames(); if (绑定?.primary) 候选.add(绑定.primary); for (const 名 of 绑定?.additional ?? []) 候选.add(名); } catch {}
-  try { const 聊天书 = useHost().worldbook.chatName(); if (聊天书) 候选.add(聊天书); } catch {}
-  if (含全局) try { for (const 名 of useHost().worldbook.globalNames() ?? []) 候选.add(名); } catch {}
+  try { const 绑定 = useHost().worldbook.boundNames(); if (绑定?.primary) 候选.add(绑定.primary); for (const 名 of 绑定?.additional ?? []) 候选.add(名); } catch { /* ignore */ }
+  try { const 聊天书 = useHost().worldbook.chatName(); if (聊天书) 候选.add(聊天书); } catch { /* ignore */ }
+  if (含全局) try { for (const 名 of useHost().worldbook.globalNames() ?? []) 候选.add(名); } catch { /* ignore */ }
   return 候选;
 }
 
 export async function 解析事实层落点(选项: { 允许新建: boolean } = { 允许新建: true }): Promise<{ 落点: 事实层落点 | null; 悬空: string | null; 失败原因: string }> {
-  let 悬空: string | null = null, 附加: string[] = [];
+  let 悬空: string | null = null;
+  let 附加: string[];
   try {
     const 绑定 = useHost().worldbook.boundNames();
     附加 = [...(绑定?.additional ?? [])];
@@ -98,7 +100,7 @@ export async function 清理别处的副本(保留: string): Promise<void> {
   for (const 名 of 候选) {
     try {
       if (!(await 读可读条目(名))?.some(is导演条目)) continue;
-      await useHost().worldbook.remove(名, is导演条目);
+      await 串行写世界书(名, () => useHost().worldbook.remove(名, is导演条目));
       console.warn(保留 ? `[剧情导演] 编剧备忘落点改为「${保留}」, 已清理「${名}」里的旧副本(避免双份/陈旧)` : `[剧情导演] 已撤掉「${名}」里的编剧备忘条目`);
     } catch (error) { console.warn(`[剧情导演] 清理「${名}」里的编剧备忘副本失败: ${错误文本(error)}`); }
   }
@@ -124,7 +126,7 @@ export async function 清空导演条目(): Promise<{ 删掉: string[]; 疑似: 
     try {
       const 命中 = (await 读可读条目(名))?.filter(is导演条目) ?? [];
       if (!命中.length) continue;
-      await useHost().worldbook.remove(名, is导演条目);
+      await 串行写世界书(名, () => useHost().worldbook.remove(名, is导演条目));
       const 本批 = 命中.map(条 => `${名}#${String(条?.name ?? '(无名)')}`);
       删掉.push(...本批);
       console.warn(`[剧情导演] 已删除世界书条目: ${本批.join('、')}`);

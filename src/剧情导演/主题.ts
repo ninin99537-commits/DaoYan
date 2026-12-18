@@ -19,7 +19,6 @@ export const 层序变量: Record<'面板根' | '球' | '面板', string> = {
 };
 
 const 共用令牌 = {
-  innerGlow: 'none',
   slateStripe: 'none',
   paper: 'none',
   sheen: 'none',
@@ -41,9 +40,7 @@ const 共用令牌 = {
 const 深色专有 = {
   accent: '#f2b25c',
   accentStrong: '#e39d42',
-  accentDeep: '#c9852f',
   accentSoft: 'rgba(242, 178, 92, 0.10)',
-  accentLine: 'rgba(242, 178, 92, 0.50)',
   onAccent: '#1b1408',
   seal: '#ef7d6c',
   sealSoft: 'rgba(239, 125, 108, 0.09)',
@@ -89,9 +86,7 @@ export type 主题Token = keyof typeof 深色;
 const 白天专有: Record<Exclude<主题Token, keyof typeof 共用令牌>, string> = {
   accent: '#ffd98a',
   accentStrong: '#f5c869',
-  accentDeep: '#e9b44f',
   accentSoft: '#fff1cf',
-  accentLine: 'rgba(150, 100, 10, 0.45)',
   onAccent: '#1c1b19',
   seal: '#b8381f',
   sealSoft: '#fbeae5',

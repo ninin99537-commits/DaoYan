@@ -21,7 +21,7 @@ const 修剪 = (v: unknown) => String(v ?? '').trim();
 const 推唯一 = (列: string[], 值: string) => { if (值 && !列.includes(值)) 列.push(值); };
 export const 归一引用 = (raw: unknown): string => 修剪(raw).toUpperCase();
 export const 空诊断 = (): 检索诊断 => ({ 扫描书: [], 索引来源: [], 索引原文长度: 0, 索引条数: 0, 看过条目数: 0, 歧义引用: [], 无关键词条目: [], 读取失败: [] });
-const 克隆诊断 = (源: 检索诊断): 检索诊断 => ({ ...源, 歧义引用: [...源.歧义引用], 无关键词条目: [...源.无关键词条目] });
+const 克隆诊断 = (源: 检索诊断): 检索诊断 => ({ ...源, 扫描书: [...源.扫描书], 索引来源: [...源.索引来源], 歧义引用: [...源.歧义引用], 无关键词条目: [...源.无关键词条目], 读取失败: [...源.读取失败] });
 const 条目名们 = (entry: any): string[] => { const out: string[] = []; for (const raw of [entry?.name, entry?.comment]) 推唯一(out, 修剪(raw)); return out; };
 const 是分隔行 = (line: string) => { const t = 修剪(line); return t.includes('-') && /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(t); };
 
@@ -87,9 +87,9 @@ export function 解析索引表格(正文: string): 索引项[] {
 
 export function 候选世界书(host: Pick<Host, 'worldbook'>, includeGlobal: boolean): string[] {
   const names: string[] = [];
-  try { const 绑定 = host.worldbook.boundNames(); 推唯一(names, 修剪(绑定?.primary)); for (const n of 绑定?.additional ?? []) 推唯一(names, 修剪(n)); } catch {}
-  try { 推唯一(names, 修剪(host.worldbook.chatName())); } catch {}
-  if (includeGlobal) try { for (const n of host.worldbook.globalNames()) 推唯一(names, 修剪(n)); } catch {}
+  try { const 绑定 = host.worldbook.boundNames(); 推唯一(names, 修剪(绑定?.primary)); for (const n of 绑定?.additional ?? []) 推唯一(names, 修剪(n)); } catch { /* ignore */ }
+  try { 推唯一(names, 修剪(host.worldbook.chatName())); } catch { /* ignore */ }
+  if (includeGlobal) try { for (const n of host.worldbook.globalNames()) 推唯一(names, 修剪(n)); } catch { /* ignore */ }
   return names;
 }
 
@@ -167,30 +167,34 @@ export function 建记忆检索器(host: Pick<Host, 'worldbook'>, 选项: 检索
   };
 }
 
+const 是内置诊断 = (诊断: 检索诊断) => 诊断.扫描书.length > 0 && 诊断.扫描书.every(s => s === '导演内置记忆');
+
 export function 渲染索引块(索引: 索引项[], 诊断: 检索诊断, 原文 = ''): string {
-  if (!索引.length) return `【当前记忆索引】记忆插件此刻没有提供可解析的索引条目(扫描书: ${诊断.扫描书.join('、') || '无'})。`;
+  const 内置 = 是内置诊断(诊断), 源名 = 内置 ? '内置记忆' : '记忆插件', 码名 = 内置 ? '编码索引（DM）' : 'AM';
+  if (!索引.length) return `【当前记忆索引】${源名}此刻没有提供可解析的索引条目(扫描书: ${诊断.扫描书.join('、') || '无'})。`;
   const lines = [
-    `【当前记忆索引】(记忆插件按当前剧情动态选出的最多 250 条事件概览; 共 ${索引.length} 条, 来自「${诊断.索引来源.join('、') || '?'}」)`,
-    '用途: 从中**发现**与本章相关的新联系; 已登记在账本里的 AM 即使不在这张表里, 代码也会另行直接调档。',
+    `【当前记忆索引】(${源名}按当前剧情动态选出的最多 250 条事件概览; 共 ${索引.length} 条, 来自「${诊断.索引来源.join('、') || '?'}」)`,
+    `用途: 从中**发现**与本章相关的新联系; 已登记在账本里的 ${码名} 即使不在这张表里, 代码也会另行直接调档。`,
   ];
-  if (修剪(原文)) return [...lines, '(以下为记忆插件生成的索引原文, 未做任何裁剪或重排)', String(原文)].join('\n');
+  if (修剪(原文)) return [...lines, `(以下为${源名}生成的索引原文, 未做任何裁剪或重排)`, String(原文)].join('\n');
   return [...lines, '| 时间跨度 | 概览 | 编码索引 |', '| --- | --- | --- |', ...索引.map(项 => `| ${项.时间跨度} | ${项.概览} | ${项.记忆引用} |`)].join('\n');
 }
 
 export function 渲染纪要块(结果: 按引用读取结果, 诊断: 检索诊断): string {
   if (!结果.已找到.length && !结果.缺失.length) return '';
-  const lines = [`【已调档的详细纪要】(共 ${结果.已找到.length} 条完整纪要; 按 AM 关键词直接读取, 不依赖当前索引是否可见)`];
+  const 内置 = 是内置诊断(诊断), 存名 = 内置 ? '内置记忆' : '世界书', 码名 = 内置 ? '编码索引（DM）' : 'AM';
+  const lines = [`【已调档的详细纪要】(共 ${结果.已找到.length} 条完整纪要; ${内置 ? '按编码索引（DM）直接读取' : '按 AM 关键词直接读取'}, 不依赖当前索引是否可见)`];
   for (const 纪要 of 结果.已找到) {
     lines.push('', `—— ${纪要.记忆引用} · 「${纪要.书名}」/「${纪要.条目名}」 ——`);
     if (纪要.列头) lines.push(纪要.列头);
     lines.push(纪要.正文);
   }
   if (结果.缺失.length) {
-    lines.push('', '【证据缺失 · 显式报告】以下引用在世界书里找不到对应条目。**不得凭印象补写这些事件**; 依赖它们的关键回收应降级为「证据待核」, 先安排发酵/逼近, 不要冒充已兑现:', ...结果.缺失.map(缺 => `- ${缺.引用}: ${缺.原因}`));
+    lines.push('', `【证据缺失 · 显式报告】以下引用在${存名}里找不到对应条目。**不得凭印象补写这些事件**; 依赖它们的关键回收应降级为「证据待核」, 先安排发酵/逼近, 不要冒充已兑现:`, ...结果.缺失.map(缺 => `- ${缺.引用}: ${缺.原因}`));
   }
   const 尾注: [string[], string][] = [
     [结果.重复, `【重复申请】以下引用在同一次申请里出现了多次(只读了一次, 完整正文仍在上方): ${结果.重复.join('、')}`],
-    [诊断.歧义引用, `【引用歧义】以下 AM 在世界书里命中**多条**条目, 上方已把每一条的完整正文都列出, 请按内容判断哪条才是你要的事件: ${诊断.歧义引用.join('、')}`],
+    [诊断.歧义引用, `【引用歧义】以下 ${码名} 在${存名}里命中**多条**条目, 上方已把每一条的完整正文都列出, 请按内容判断哪条才是你要的事件: ${诊断.歧义引用.join('、')}`],
     [诊断.无关键词条目, `【诊断】以下条目标题像纪要但没有 AM 关键词, 因此**没有**被当作任何引用的证据(标题数字不等于 AM): ${诊断.无关键词条目.join('、')}`],
   ];
   for (const [arr, text] of 尾注) if (arr.length) lines.push('', text);

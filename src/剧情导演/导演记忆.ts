@@ -1,9 +1,9 @@
-import json5 from 'json5';
+import { parse as parseJson5 } from 'json5';
 import { 去信封 } from '../共用/去信封';
 import { createTextFilter } from '../共用/楼层标签过滤';
 import { chatCompletion } from './api';
 import type { Host } from './host';
-import type { ApiConfig, EmbeddingApiConfig, Settings, 导演记忆条 } from './schema';
+import type { ApiConfig, EmbeddingApiConfig, Settings, 导演账本, 导演记忆条 } from './schema';
 import { 归一引用, type 记忆检索器, type 索引项, type 详细纪要, type 缺失引用, type 检索诊断 } from './记忆检索';
 import { 动态目录上限, 近期保底条数, 挑选动态索引目录, 计算早期向量相似度, 后台补算记忆向量, 向量接口已启用, 记忆文本指纹, 创建冷却状态机, 中止请求控制器, type 动态召回查询, type 向量请求器 } from './记忆向量';
 
@@ -16,6 +16,12 @@ export const 内置记忆列头 = '| 时间跨度 | 楼层范围 | 编剧事实�
 const 范围文本 = (起: number, 止: number): string => (止 > 起 ? `第${起}~${止}楼` : `第${起}楼`);
 const 规串 = (v: unknown) => String(v ?? '').trim();
 const 去重角色 = (原始: unknown): string[] => (Array.isArray(原始) ? [...new Set(原始.map(规串).filter(Boolean))] : []);
+const 去重短标签 = (原始: unknown, 上限 = 5): string[] => (Array.isArray(原始) ? [...new Set(原始.map(规串).filter(Boolean))].slice(0, 上限) : []);
+const 合法显著度集 = new Set(['milestone', 'high', 'normal', 'low'] as const);
+const 规显著度 = (原始: unknown): 'milestone' | 'high' | 'normal' | 'low' | undefined => {
+  const s = 规串(原始).toLowerCase();
+  return 合法显著度集.has(s as any) ? (s as 'milestone' | 'high' | 'normal' | 'low') : undefined;
+};
 const 记忆排序 = (a: 导演记忆条, b: 导演记忆条) => a.结束楼层 - b.结束楼层 || a.起始楼层 - b.起始楼层 || a.编码.localeCompare(b.编码);
 const 已覆盖 = (列: 导演记忆条[], 楼: number) => 列.some(条 => 条.起始楼层 <= 楼 && 楼 <= 条.结束楼层);
 const 筛有效楼层 = (列: 待压缩楼层[], 清空层 = 0) => [...列].filter(x => x.楼层 > 清空层 && 规串(x?.正文).length > 0).sort((a, b) => a.楼层 - b.楼层);
@@ -54,16 +60,26 @@ export function 合并内置记忆(旧列表: 导演记忆条[] | undefined, 新
     if (!编码 || (编码集.has(编码) && 允许重编号)) 编码 = 签发下一个DM编码(结果);
     else if (编码集.has(编码)) return;
     const 角色 = 去重角色(源.涉及角色);
+    const 概念 = 去重短标签(源.概念, 5);
+    const 钩子 = 去重短标签(源.钩子, 5);
+    const 显著度 = 规显著度(源.显著度);
     if (起 > 0) 范围集.add(范围键);
     编码集.add(编码);
-    结果.push({ 编码, 起始楼层: 起, 结束楼层: 止, 时间跨度: 规串(源.时间跨度) || (起 > 0 ? 范围文本(起, 止) : ''), 概览: 概览 || 事实卡.slice(0, 70), 事实卡: 事实卡 || 概览, ...(角色.length ? { 涉及角色: 角色 } : {}) });
+    结果.push({
+      编码, 起始楼层: 起, 结束楼层: 止, 时间跨度: 规串(源.时间跨度) || (起 > 0 ? 范围文本(起, 止) : ''),
+      概览: 概览 || 事实卡.slice(0, 70), 事实卡: 事实卡 || 概览,
+      ...(角色.length ? { 涉及角色: 角色 } : {}),
+      ...(概念.length ? { 概念 } : {}),
+      ...(钩子.length ? { 钩子 } : {}),
+      ...(显著度 ? { 显著度 } : {}),
+    });
   };
   for (const 旧 of 旧列表 ?? []) 纳入(旧, false);
   for (const 新 of 新条们 ?? []) 纳入(新, true);
   return 结果.sort(记忆排序);
 }
 
-export interface 内置记忆检索选项 { 查询?: 动态召回查询; 向量接口?: EmbeddingApiConfig; 向量请求器?: 向量请求器; 报告模式?: (模式: '全量' | '本地BM25' | '向量混合', 早期召回数: number) => void; }
+export interface 内置记忆检索选项 { 查询?: 动态召回查询; 向量接口?: EmbeddingApiConfig; 向量请求器?: 向量请求器; 账本?: 导演账本; signal?: AbortSignal; 报告模式?: (模式: '全量' | '本地BM25' | '向量混合', 早期召回数: number) => void; }
 
 export function 建内置记忆检索器(记忆们: 导演记忆条[] = [], 选项: 内置记忆检索选项 = {}): 记忆检索器 {
   const 规范列表 = 合并内置记忆(记忆们, []), 按编码 = new Map<string, 导演记忆条>(规范列表.map(条 => [归一引用(条.编码), 条]));
@@ -78,8 +94,8 @@ export function 建内置记忆检索器(记忆们: 导演记忆条[] = [], 选�
       let 目录列表 = 规范列表, 模式: '全量' | '本地BM25' | '向量混合' = '全量', 早期召回数 = 0;
       if (规范列表.length > 索引展示上限) {
         const 早期池 = 规范列表.slice(0, Math.max(0, 规范列表.length - 近期保底条数));
-        const 向量分 = 选项.向量接口?.启用 && 选项.查询?.查询文本 ? await 计算早期向量相似度(早期池, 选项.查询.查询文本, 选项.向量接口, { 请求器: 选项.向量请求器 }) : undefined;
-        ({ 目录: 目录列表, 模式, 早期召回数 } = 挑选动态索引目录(规范列表, 选项.查询, { 上限: 索引展示上限, 近期保底: 近期保底条数, 向量分 }));
+        const 向量分 = 选项.向量接口?.启用 && 选项.查询?.查询文本 ? await 计算早期向量相似度(早期池, 选项.查询.查询文本, 选项.向量接口, { 请求器: 选项.向量请求器, signal: 选项.signal }) : undefined;
+        ({ 目录: 目录列表, 模式, 早期召回数 } = 挑选动态索引目录(规范列表, 选项.查询, { 上限: 索引展示上限, 近期保底: 近期保底条数, 向量分, 账本: 选项.账本 }));
       }
       选项.报告模式?.(模式, 早期召回数);
       const 来源标签 = 模式 === '向量混合' ? '导演内置记忆·向量混合' : 模式 === '本地BM25' ? '导演内置记忆·动态BM25' : '导演内置记忆';
@@ -141,26 +157,53 @@ export function 计算待压缩批次(ai楼层们: 待压缩楼层[], 已有记�
 
 export function 构造记忆压缩提示词(批次: 待压缩批次, 上下文: { 当前时间文本?: string; 主角名?: string } = {}): { role: 'system' | 'user'; content: string }[] {
   const 片段文本 = 批次.楼层们.map(项 => `【AI 正文第 #${项.楼层} 楼】\n${项.用户输入 ? `玩家行动：${项.用户输入}\n` : ''}正文：\n${项.正文}`).join('\n\n---\n\n');
-  const system = `你是「剧情导演」的专用编剧速记员。你的输出**只给导演看，绝不给正文主 AI 看**。\n请把给定的若干楼层剧情压缩成一条高密度编剧事实卡，严格只记录正文里真实发生的硬事实，禁止脑补未发生的剧情。\n\n输出要求：只输出一个紧凑的 JSON 对象，不要 markdown 围栏、不要解释文字：\n{\n  "时间跨度": "故事内时间（如 第2天 巳时，无明确时间可写 第${批次.起始楼层}~${批次.结束楼层}楼）",\n  "概览": "50~80字一句高密度概览：谁在何处做了什么关键事、得到什么结果或留下什么悬念",\n  "事实卡": "200~380字编剧专用硬事实（宁可稍详勿失真，省略纯景物与抒情，完整保留：①关键行动、交锋与结果；②立下的承诺/债务/交易/死线；③暴露的破绽/秘密/隐瞒；④所有具体数字、金额物价、物件、人名官职与关键原话；⑤明确指出哪些相关角色当时不在场或不知情）",\n  "涉及角色": ["角色1", "角色2"]\n}`;
+  const system = `你是「剧情导演」的专用编剧速记员。你的输出**只给导演看，绝不给正文主 AI 看**。\n请把给定的若干楼层剧情压缩成一条高密度编剧事实卡，严格只记录正文里真实发生的硬事实，禁止脑补未发生的剧情。\n\n输出要求：只输出一个紧凑的 JSON 对象，不要 markdown 围栏、不要解释文字：\n{\n  "时间跨度": "故事内时间（如 第2天 巳时，无明确时间可写 第${批次.起始楼层}~${批次.结束楼层}楼）",\n  "概览": "50~80字一句高密度概览：谁在何处做了什么关键事、得到什么结果或留下什么悬念",\n  "事实卡": "200~380字编剧专用硬事实（宁可稍详勿失真，省略纯景物与抒情，完整保留：①关键行动、交锋与结果；②立下的承诺/债务/交易/死线；③暴露的破绽/秘密/隐瞒；④所有具体数字、金额物价、物件、人名官职与关键原话；⑤明确指出哪些相关角色当时不在场或不知情）",\n  "涉及角色": ["角色1", "角色2"],\n  "概念": ["伤病救治或事件概念标签(最多3个)"],\n  "钩子": ["未解悬念或承诺关键词(最多3个)"],\n  "显著度": "normal|high|milestone|low"\n}`;
   const user = `${上下文.主角名 ? `主角：${上下文.主角名}\n` : ''}${上下文.当前时间文本 ? `参考故事时间（仅作大致锚点，若正文另有明确时间一律以正文为准）：${上下文.当前时间文本}\n` : ''}待归档楼层范围：第 #${批次.起始楼层} 楼 ~ 第 #${批次.结束楼层} 楼（归档编号 ${批次.编码}）\n\n${片段文本}\n\n请输出紧凑 JSON。`;
   return [{ role: 'system', content: system }, { role: 'user', content: user }];
 }
+
+const 转义串内控制符 = (s: string): string => {
+  let out = '', inStr = false, esc = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (inStr) {
+      if (esc) { out += ch; esc = false; }
+      else if (ch === '\\') { out += ch; esc = true; }
+      else if (ch === '"') { out += ch; inStr = false; }
+      else if (ch === '\r') out += '\\r';
+      else if (ch === '\n') out += '\\n';
+      else if (ch === '\t') out += '\\t';
+      else out += ch;
+    } else {
+      if (ch === '"') inStr = true;
+      out += ch;
+    }
+  }
+  return out;
+};
+const 尝试解析JSON = (s: string): any => { try { return JSON.parse(s); } catch { try { return parseJson5(s); } catch { return null; } } };
 
 export function 解析记忆压缩结果(rawText: string, 批次: 待压缩批次): 导演记忆条 | null {
   const 清理 = 去信封(String(rawText ?? '')).trim();
   if (!清理) return null;
   const 起点 = 清理.indexOf('{'), 终点 = 清理.lastIndexOf('}');
   const 候选串 = 起点 >= 0 && 终点 > 起点 ? 清理.slice(起点, 终点 + 1) : 清理;
-  let obj: any = null;
-  try { obj = JSON.parse(候选串); } catch { try { obj = json5.parse(候选串); } catch { return null; } }
+  const obj = 尝试解析JSON(候选串) ?? 尝试解析JSON(转义串内控制符(候选串));
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
   const 概览 = 规串(obj.概览 ?? obj.摘要 ?? obj.概要 ?? obj.summary), 事实卡 = 规串(obj.事实卡 ?? obj.详情 ?? obj.纪要 ?? obj.事实 ?? obj.details ?? obj.facts);
   if (!概览 && !事实卡) return null;
   const 涉及角色 = 去重角色(obj.涉及角色 ?? obj.角色 ?? obj.characters);
+  const 概念 = 去重短标签(obj.概念 ?? obj.concepts, 5);
+  const 钩子 = 去重短标签(obj.钩子 ?? obj.hooks, 5);
+  const 显著度 = 规显著度(obj.显著度 ?? obj.importance);
   return {
     编码: 批次.编码, 起始楼层: 批次.起始楼层, 结束楼层: 批次.结束楼层,
     时间跨度: 规串(obj.时间跨度 ?? obj.时间 ?? obj.time) || 范围文本(批次.起始楼层, 批次.结束楼层),
-    概览: 概览 || 事实卡.slice(0, 75), 事实卡: 事实卡 || 概览, ...(涉及角色.length ? { 涉及角色 } : {}),
+    概览: 概览 || 事实卡.slice(0, 75), 事实卡: 事实卡 || 概览,
+    ...(涉及角色.length ? { 涉及角色 } : {}),
+    ...(概念.length ? { 概念 } : {}),
+    ...(钩子.length ? { 钩子 } : {}),
+    ...(显著度 ? { 显著度 } : {}),
   };
 }
 
@@ -188,13 +231,6 @@ export function 移除已合并内置记忆(chatId: string, 已落盘列表: 导
   if (!列?.length) return;
   const 已落范围 = new Set(已落盘列表.map(x => `${x.起始楼层}-${x.结束楼层}`));
   写待合并池(键, 列.filter(x => !已落范围.has(`${x.起始楼层}-${x.结束楼层}`)));
-}
-export function 消费待合并内置记忆(chatId: string, 最大楼层?: number, 清空层?: number): 导演记忆条[] {
-  const 键 = 规串(chatId);
-  if (!键) return [];
-  const 结果 = 读取待合并内置记忆(键, 最大楼层, 清空层);
-  待合并记忆池.delete(键);
-  return 结果;
 }
 export function 裁剪待合并内置记忆(chatId: string, 最大保留楼层: number): void {
   const 键 = 规串(chatId), 列 = 键 && Number.isFinite(最大保留楼层) ? 待合并记忆池.get(键) : undefined;
@@ -283,7 +319,7 @@ export async function 触发异步内置记忆压缩(输入: 异步压缩输入)
 }
 
 export const 手动补压是否进行中 = (): boolean => 手动补压进行中;
-export function 停止手动补压(): boolean { if (!手动补压控制器) return false; try { 手动补压控制器.abort(); } catch {} return true; }
+export function 停止手动补压(): boolean { if (!手动补压控制器) return false; try { 手动补压控制器.abort(); } catch { /* ignore */ } return true; }
 
 export function 规划区间补压批次(ai楼层们: 待压缩楼层[], 已有记忆: 导演记忆条[] | undefined, 参数: { 批大小: number; 覆盖已有?: boolean }): { 待压组: 待压缩楼层[][]; 跳过数: number } {
   const 批大小 = Math.max(1, Math.min(6, Math.round(参数.批大小 || 1))), 已有 = 已有记忆 ?? [], 待选: 待压缩楼层[] = [], 待压组: 待压缩楼层[][] = [];

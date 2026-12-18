@@ -2,10 +2,11 @@ import type { 导演账本, Settings } from './schema';
 import type { HostPreSend } from './host';
 import { chatCompletion } from './api';
 import { 精选有效势位 } from './prompts';
+import { 执行事前校准门控 } from './决策模型';
 
 export interface 事前校准准入参数 { settings: Settings; 有效平静: boolean; 暂停注入: boolean; 基础指令: string; 用户输入: string; type: unknown; options: any; dryRun: unknown; }
 export type 事前校准结果 = { 状态: '已校准'; 校准文本: string; 耗时毫秒: number } | { 状态: '放行'; 校准文本: ''; 耗时毫秒: number } | { 状态: '用户中止'; 校准文本: ''; 原因?: string } | { 状态: '跳过'; 校准文本: ''; 原因: string };
-export interface 执行事前校准参数 { 账本: 导演账本; settings: Settings; 基础指令: string; 有效平静: boolean; 暂停注入: boolean; type: unknown; options: any; dryRun: unknown; preSend?: HostPreSend; 调用?: typeof chatCompletion; }
+export interface 执行事前校准参数 { 账本: 导演账本; settings: Settings; 基础指令: string; 有效平静: boolean; 暂停注入: boolean; type: unknown; options: any; dryRun: unknown; preSend?: HostPreSend; 调用?: typeof chatCompletion; 门控调用?: typeof 执行事前校准门控; }
 
 const 跳过生成类型 = new Set(['quiet', 'impersonate', 'continue', 'swipe', 'regenerate']);
 const 规串 = (v: unknown) => String(v ?? '').trim();
@@ -97,6 +98,25 @@ export async function 执行事前校准(参数: 执行事前校准参数): Prom
     return null;
   };
   try {
+    if (参数.settings.决策?.启用 && 参数.settings.决策?.事前校准门控) {
+      const 势位摘要 = 精选有效势位(参数.账本.势位与威望, 4)
+        .map(x => `${x.名}（${x.层级 || '势位'}｜${x.状态}｜威慑：${x.威慑对象 || '低层级势力'}${x.新层级敞口 ? `｜新敞口：${x.新层级敞口}` : ''}）`)
+        .join('；');
+      const 门控控制 = new AbortController(), 联动中止 = () => 门控控制.abort();
+      controller.signal.addEventListener('abort', 联动中止, { once: true });
+      const 门控计时 = setTimeout(() => 门控控制.abort(), Math.max(1500, Math.min(3500, Math.floor(超时毫秒 * 0.45))));
+      let 门控: Awaited<ReturnType<typeof 执行事前校准门控>> = null;
+      try {
+        门控 = await (参数.门控调用 ?? 执行事前校准门控)({ settings: 参数.settings, 基础指令: 参数.基础指令, 用户输入: 清洗事前用户输入(用户输入), 势位摘要, signal: 门控控制.signal });
+      } catch (e) { if (controller.signal.aborted) throw e; } finally { clearTimeout(门控计时); controller.signal.removeEventListener('abort', 联动中止); }
+      const 门控中断 = 查中断();
+      if (门控中断) return 门控中断;
+      if (门控?.可直接放行 === true) {
+        const 耗时毫秒 = Date.now() - 开始;
+        console.info(`[剧情导演·事前校准] 决策门控秒放行（${耗时毫秒}ms${门控.使用密钥掩码 ? `，Key=${门控.使用密钥掩码}` : ''}，跳过生成式校准）`);
+        return { 状态: '放行', 校准文本: '', 耗时毫秒 };
+      }
+    }
     const config = 解析事前校准接口配置(参数.settings);
     const raw = await (参数.调用 ?? chatCompletion)(build事前校准消息(参数.账本, 参数.基础指令, 用户输入), {
       config, temperature: 0.2, max_tokens: config.最大token, signal: controller.signal, 标签: '剧情导演·事前校准', 避开生成管线: true,
@@ -116,7 +136,7 @@ export async function 执行事前校准(参数: 执行事前校准参数): Prom
   } finally {
     if (取消在途校准 === 本次取消) 取消在途校准 = null;
     clearTimeout(timer);
-    if (外部信号) try { 外部信号.removeEventListener('abort', onExternalAbort); } catch {}
+    if (外部信号) try { 外部信号.removeEventListener('abort', onExternalAbort); } catch { /* ignore */ }
     restoreUi();
   }
 }

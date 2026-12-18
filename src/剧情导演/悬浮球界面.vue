@@ -1,5 +1,5 @@
 <template>
-  <div class="dj-root" ref="rootEl" :data-theme="theme" :style="根变量">
+  <div ref="rootEl" class="dj-root" :data-theme="theme" :style="根变量">
     <div
       class="dj-orb"
       :class="{ open: panelOpen }"
@@ -33,8 +33,8 @@
       <svg class="dj-orb-cut" viewBox="0 0 40 40" aria-hidden="true"><path d="M8.5 31.5 31.5 8.5" /></svg>
     </div>
 
-    <div v-if="panelOpen" class="dj-panel" :class="{ 'is-wide': isWide, 'is-narrow': isNarrow, 'is-closing': 收起中 }" ref="panelRef" :style="panelStyleRef">
-      <header class="dj-head" ref="headerEl" @pointerdown="onPanelPointerDown">
+    <div v-if="panelOpen" ref="panelRef" class="dj-panel" :class="{ 'is-wide': isWide, 'is-narrow': isNarrow, 'is-closing': 收起中 }" :style="panelStyleRef">
+      <header ref="headerEl" class="dj-head" @pointerdown="onPanelPointerDown">
         <span class="dj-head-mark" :class="`is-${状态条.级别}`" aria-hidden="true">
           <svg class="i" viewBox="0 0 24 24">
             <path d="M4 10v4a1 1 0 0 0 1 1h2l7 4V5L7 9H5a1 1 0 0 0-1 1Z" /><path d="M17.5 9.5a3.5 3.5 0 0 1 0 5" /><path d="M7.5 15v3.5a1.5 1.5 0 0 0 3 0V16" />
@@ -576,6 +576,10 @@
               <p class="dj-p">
                 请求 {{ 账本.记忆审计.请求条数 }} 条 · 完整读到 {{ 账本.记忆审计.读到条数 }} 条 · 索引 {{ 账本.记忆审计.索引条数 }} 条 ·
                 纪要 {{ 账本.记忆审计.纪要字数 }} 字
+                <span v-if="账本.记忆审计.来源" class="dj-tag">来源 {{ 账本.记忆审计.来源 }}</span>
+                <span v-if="账本.记忆审计.召回模式" class="dj-tag">{{ 账本.记忆审计.召回模式 }}</span>
+                <span v-if="(账本.记忆审计.预调档条数 ?? 0) > 0" class="dj-tag">预调档 {{ 账本.记忆审计.预调档条数 }} 条</span>
+                <span v-if="(账本.记忆审计.决策精排命中 ?? 0) > 0" class="dj-tag">精排命中 {{ 账本.记忆审计.决策精排命中 }} 条</span>
               </p>
               <p class="dj-muted">主 AI 本轮召回：{{ (账本.记忆审计.主AI召回 || []).join('、') || '读不到（记忆插件未装或格式变了；前情会全部附原文）' }}</p>
               <p v-if="账本.记忆审计.缺失.length" class="dj-err-line">
@@ -605,8 +609,12 @@
             <div v-if="展开集.includes('导入账本')" class="dj-desk-form">
               <textarea v-model="导入文本" class="dj-input" rows="4" placeholder="粘贴导出的剧情导演账本 JSON…"></textarea>
               <div class="dj-inline">
-                <button class="dj-btn danger" @click="执行导入账本">覆盖当前聊天账本</button>
-                <button class="dj-mini" @click="导入文本 = ''">清空输入</button>
+                <button v-if="!待确认导入" class="dj-btn danger" @click="待确认导入 = true">覆盖当前聊天账本</button>
+                <template v-else>
+                  <button class="dj-btn danger" @click="执行导入账本">确认覆盖</button>
+                  <button class="dj-mini" @click="待确认导入 = false">取消</button>
+                </template>
+                <button class="dj-mini" @click="导入文本 = ''; 待确认导入 = false">清空输入</button>
               </div>
               <p class="dj-hint">导入会覆盖当前聊天的账本并立即落盘与同步备忘，不影响你的全局接口配置。</p>
             </div>
@@ -755,7 +763,11 @@
                     <li v-if="!预设名列表.length" class="dj-muted">在下方输入预设名并点「保存预设」</li>
                   </ul>
                 </div>
-                <button v-if="选中预设 && 设置.接口预设?.[选中预设]" class="dj-mini" @click="删除接口预设(选中预设)">删预设</button>
+                <button v-if="选中预设 && 设置.接口预设?.[选中预设] && 待删预设 !== 选中预设" class="dj-mini" @click="待删预设 = 选中预设">删预设</button>
+                <template v-else-if="选中预设 && 待删预设 === 选中预设">
+                  <button class="dj-mini danger" @click="删除接口预设(选中预设)">确认删</button>
+                  <button class="dj-mini" @click="待删预设 = ''">取消</button>
+                </template>
               </div>
               <div class="dj-inline"><input v-model="新预设名" class="dj-input" placeholder="预设名，如：DeepSeek / Claude 中转" @keyup.enter="保存接口预设" /><button class="dj-btn" @click="保存接口预设">保存预设</button></div>
             </div>
@@ -820,7 +832,7 @@
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.防剧透伏笔" :aria-checked="!!设置.导演.防剧透伏笔" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>防剧透 · 折叠未引爆伏笔</label>
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.防剧透章回" :aria-checked="!!设置.导演.防剧透章回" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>防剧透 · 折叠章回计划</label>
             <p class="dj-hint">两项各自独立；折叠只发生在面板显示层（账本与发给引擎的内容一条不少）。<b>点被折叠的那一行可临时揭示</b>，再点收回；切页签/刷新即全部收回，不写盘。</p>
-            <label class="dj-check"><input type="checkbox" v-model="设置.导演.注入世界书条目" :aria-checked="!!设置.导演.注入世界书条目" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>注入「编剧备忘」到世界书</label>
+            <label class="dj-check"><input type="checkbox" v-model="设置.导演.注入世界书条目" :aria-checked="!!设置.导演.注入世界书条目" role="switch" @change="同步编剧备忘开关" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>注入「编剧备忘」到世界书</label>
             <p class="dj-hint">优先写角色卡主世界书；主世界书不可读（链接悬空/未安装）时自动回退聊天世界书（必要时新建专属聊天世界书），实际落点见日志页（那里会写明"已回退到 X"）。</p>
             <label class="dj-field inline">推进间隔(每 N 条回复推进一次)<input v-model.number="设置.导演.更新频率" type="number" min="1" /></label>
             <p class="dj-hint">调大 = 剧情推进变慢(更省 token、一章演更多层); 调小 = 推进更快、节奏更紧。这是节奏总旋钮, 不只是性能项。</p>
@@ -861,7 +873,7 @@
             <p class="dj-hint"><b>自动（默认）</b>：检测到 ACU 纪要时直接复用；未装 ACU 时自动启用导演内置记忆（DM0001）。<b>内置记忆</b>：强制只用导演专用编剧记忆（只给导演看、绝不写进主 AI 世界书、删楼自动回滚）。<b>关闭</b>：纯靠账本与最近正文，证据守卫自动放宽为「楼层+摘要」不卡死。</p>
             <p class="dj-muted">当前聊天已归档 <b>{{ (账本.内置记忆 || []).length }}</b> 条导演内置记忆<template v-if="账本.记忆审计?.来源"> · 上轮实际记忆源：<b>{{ 账本.记忆审计.来源 }}</b></template></p>
             <p v-if="记忆状态.连续失败次数 > 0" class="dj-err-line"><span>内置记忆后台压缩已连续失败 {{ 记忆状态.连续失败次数 }} 次{{ 记忆状态.冷却至 > Date.now() ? '（已进入冷却，暂不空打）' : '' }}：{{ 记忆状态.最近失败原因 || '请检查记忆模型配置' }}</span><button class="dj-btn dj-mini" @click="重置记忆熔断">重置重试</button></p>
-            <template v-if="设置.导演.记忆来源 === '自动' || 设置.导演.记忆来源 === '内置记忆'">
+            <template v-if="设置.导演.记忆来源 === '自动' || 设置.导演.记忆来源 === '内置记忆' || 设置.导演.事前校准">
               <label class="dj-field inline">出窗压缩批大小（每 N 条出窗回复压 1 条）<input v-model.number="设置.导演.记忆压缩批大小" type="number" min="1" max="6" /></label>
               <p class="dj-hint">最新几层由导演直读原文；旧楼层滚出直读窗口并攒够 N 条后，后台异步压成 ~200~380 字编剧事实卡（单层 1,500 字以上建议设 1，记忆本体全量保留、按需调档）。</p>
               <div class="dj-inline">
@@ -933,6 +945,51 @@
             </template>
           </div>
 
+          <div class="dj-card is-fold" :class="{ open: 展开集.includes('决策模型') }">
+            <div class="dj-card-h" v-bind="折头('决策模型')">决策模型<span class="k">可选 Gemini Decisions API（门控 / 精排 / 雷达 / 质检）</span></div>
+            <label class="dj-check"><input type="checkbox" v-model="设置.决策.启用" :aria-checked="!!设置.决策.启用" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>启用决策模型辅助（关闭时完全走原有逻辑，零额外请求）</label>
+            <p class="dj-hint">基于结构化判定接口实现低延迟事前门控、记忆两阶段精排、前置语义雷达与后置质检；超时或未配置自动静默回退。</p>
+            <template v-if="设置.决策.启用">
+              <label class="dj-field">决策接口地址<input v-model="设置.决策.地址" class="dj-input" placeholder="https://generativelanguage.googleapis.com/v1beta/decisions" /></label>
+              <label class="dj-field">决策模型<input v-model="设置.决策.模型" class="dj-input" placeholder="gemini-decision-2" /></label>
+              <div class="dj-ctl-field">
+                <span class="dj-ctl-lab">决策接口密钥（已识别 {{ 决策密钥数 }} 个）</span>
+                <textarea v-model="设置.决策.密钥" class="dj-input" rows="3" placeholder="支持多行填入多个 API Key（一行一个或逗号分隔），自动轮询与 429 冷却切换"></textarea>
+              </div>
+              <p class="dj-hint">支持多行 Key 池轮询；若某 Key 触发限流会自动冷却并切到下一把。</p>
+              <div class="dj-inline">
+                <label class="dj-field inline">超时(秒)<input v-model.number="设置.决策.超时秒数" type="number" min="3" max="60" step="1" /></label>
+                <label class="dj-field inline">拦截阈值<input v-model.number="设置.决策.拦截阈值" type="number" min="0.5" max="0.98" step="0.02" /></label>
+                <label class="dj-field inline">记忆最低分<input v-model.number="设置.决策.记忆最低分" type="number" min="0.5" max="3" step="0.1" /></label>
+              </div>
+              <label class="dj-check"><input type="checkbox" v-model="设置.决策.事前校准门控" :aria-checked="!!设置.决策.事前校准门控" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>事前校准门控（低风险直接秒放行，跳过生成式 LLM）</label>
+              <label class="dj-check"><input type="checkbox" v-model="设置.决策.记忆精排" :aria-checked="!!设置.决策.记忆精排" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>内置记忆决策精排（从本地预筛候选中精选最相关事实卡）</label>
+              <label class="dj-check"><input type="checkbox" v-model="设置.决策.前置决策" :aria-checked="!!设置.决策.前置决策" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>导演前置语义雷达（判定在场角色与触发伏笔/因果债/隐秘）</label>
+              <label class="dj-check"><input type="checkbox" v-model="设置.决策.后置质检" :aria-checked="!!设置.决策.后置质检" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>导演后置质检（检测剧透越界、镜头外全知与无依据高冲击跃迁）</label>
+              <div class="dj-ctl-field">
+                <span class="dj-ctl-lab">后置质检处置</span>
+                <div class="dj-ctl-dd">
+                  <button class="dj-select dj-ctl-dd-btn" aria-haspopup="listbox" :aria-expanded="打开的下拉 === '质检处置'" @click="切下拉('质检处置')" @keydown.esc="打开的下拉 = ''"><span class="dj-ctl-val">{{ 设置.决策.质检处置 }}</span><span class="dj-ctl-caret" aria-hidden="true"></span></button>
+                  <ul v-if="打开的下拉 === '质检处置'" class="dj-ctl-list" role="listbox" aria-label="后置质检处置">
+                    <li v-for="项 in ['仅告警', '自动拦截']" :key="项" role="option" tabindex="0" :aria-selected="项 === 设置.决策.质检处置" v-bind="下拉项(() => (设置.决策.质检处置 = 项 as '仅告警' | '自动拦截'))">{{ 项 }}</li>
+                  </ul>
+                </div>
+              </div>
+              <div class="dj-inline">
+                <button class="dj-btn" :disabled="决策测试中" @click="点击测试决策连接">{{ 决策测试中 ? '测试中…' : '测试决策接口' }}</button>
+                <button class="dj-btn" @click="重置决策密钥">重置决策密钥状态</button>
+              </div>
+              <template v-if="决策测试状态">
+                <p :class="决策测试状态.ok ? 'dj-ok-line' : 'dj-err-line'">
+                  <span>{{ 决策测试状态.ok ? `连接正常：${决策测试状态.可用数}/${决策测试状态.总数} 可用（平均 ${决策测试状态.平均耗时ms}ms）` : `测试未通过：${决策测试状态.可用数}/${决策测试状态.总数} 可用` }}</span>
+                </p>
+                <p v-for="项 in 决策测试状态.明细" :key="`${项.序号}-${项.掩码}`" :class="项.ok ? 'dj-muted' : 'dj-err-line'">
+                  <span>Key #{{ 项.序号 }}（{{ 项.掩码 || '无密钥' }}）：{{ 项.ok ? `可用 · ${项.耗时ms}ms` : `失败（${项.耗时ms}ms）· ${项.错误 || '请求异常'}` }}</span>
+                </p>
+              </template>
+            </template>
+          </div>
+
           <div class="dj-card is-fold" :class="{ open: 展开集.includes('提示词') }">
             <div class="dj-card-h" v-bind="折头('提示词')">提示词<span class="k">开关与标签过滤</span></div>
             <label class="dj-check"><input type="checkbox" v-model="设置.导演.预填充" :aria-checked="!!设置.导演.预填充" role="switch" /><span class="dj-ctl-sw" aria-hidden="true"><span class="dj-ctl-knob"></span></span>预填充</label>
@@ -991,9 +1048,10 @@ import { 列出导演条目, 清空导演条目 } from './世界书落点';
 import { 使用面板机制 } from '../共用/面板机制';
 import { 解析名单 } from '../共用/世界书排除';
 import { 规范标签规则项, 校验标签规则 } from '../共用/楼层标签过滤';
-import { 伏笔状态列表, 冲突阶段列表, 弧线阶段列表, 偏离度列表, 记忆来源列表, 节拍列表, 类型列表, 裂缝阶段列表, 两难状态列表, 倒计时状态列表, 错位状态列表, 因果债状态列表, 暴露阶段列表, 诱惑状态列表, 局势退路状态列表, type 死亡抉择, type 判据, type 伏笔, type 证据引用, type 章义务, type 裂缝阶段, type 两难状态, type 倒计时状态, type 错位状态, type 因果债状态, type 暴露阶段, type 诱惑状态, type 局势退路状态 } from './schema';
+import { 伏笔状态列表, 冲突阶段列表, 弧线阶段列表, 偏离度列表, 记忆来源列表, 节拍列表, 类型列表, 裂缝阶段列表, 两难状态列表, 倒计时状态列表, 错位状态列表, 因果债状态列表, 暴露阶段列表, 诱惑状态列表, 局势退路状态列表, 势位状态列表, type 死亡抉择, type 判据, type 伏笔, type 证据引用, type 章义务, type 裂缝阶段, type 两难状态, type 倒计时状态, type 错位状态, type 因果债状态, type 暴露阶段, type 诱惑状态, type 局势退路状态, type 势位状态 } from './schema';
 import { 解析记忆接口配置, 读记忆运行状态, 重置记忆失败状态, 中止内置记忆压缩, 手动补压区间内置记忆, 停止手动补压, type 记忆运行状态, type 补压进度 } from './导演记忆';
 import { 读向量运行状态, 重置向量失败状态, 读向量缓存条数, 清空向量缓存, type 向量运行状态 } from './记忆向量';
+import { 测试决策接口, 解析决策密钥池, 重置决策密钥状态, type 决策测试结果 } from './决策模型';
 import { 判定达成 } from './章契约';
 import { 导出账本备份文本, 解析账本备份文本 } from './数据备份';
 import { klona } from 'klona';
@@ -1041,7 +1099,7 @@ const {
   panelOpen,
   orbStyle,
   panelStyleRef,
-  onOrbPointerDown,
+  onOrbPointerDown: 原始按球,
   onOrbClick: 原始点球,
   onPanelPointerDown,
   closePanel: 原始收起,
@@ -1071,7 +1129,15 @@ function closePanel() {
     原始收起();
   }, 155);
 }
+let 球拖动起点: { x: number; y: number } | null = null;
+let 球刚拖动过 = false;
+function onOrbPointerDown(e: PointerEvent) {
+  球拖动起点 = { x: e.clientX, y: e.clientY };
+  球刚拖动过 = false;
+  原始按球(e);
+}
 function onOrbClick() {
+  if (球刚拖动过) { 球刚拖动过 = false; return; }
   if (panelOpen.value) {
     closePanel();
     return;
@@ -1140,7 +1206,7 @@ function 弹条计时文本(): string {
 }
 
 const 更新弹条CSS =
-  `position:fixed;top:0;left:0;z-index:${层序.更新弹条};display:none;align-items:center;gap:8px;height:36px;padding:0 6px 0 13px;border-radius:999px;` +
+  `position:fixed;top:0;left:0;z-index:${层序.更新弹条};display:none;align-items:center;gap:8px;min-height:36px;padding:6px 6px 6px 13px;border-radius:999px;` +
   `background:var(${弹窗变量.bg},${弹窗兜底配色.bg});border:1px solid color-mix(in srgb,var(${弹窗变量.accent},${弹窗兜底配色.accent}) 42%,transparent);color:var(${弹窗变量.text},${弹窗兜底配色.text});` +
   `font:12.5px/1.4 ${深色.body};box-shadow:0 10px 26px rgba(0,0,0,.22);user-select:none;white-space:nowrap;cursor:pointer;` +
   `transform-origin:left center;animation:djPillIn .22s cubic-bezier(.22,1,.36,1);`;
@@ -1218,19 +1284,23 @@ function 销毁更新弹条() {
 }
 
 function 同步弹条配色与可见性(doc: Document, message: string) {
-  if (!更新弹条El) 更新弹条El = 确保更新弹条(doc);
-  应用弹条配色(更新弹条El);
-  const msg = 更新弹条El.querySelector('.dj-pill-msg');
+  const 刚新建 = !更新弹条El || !更新弹条El.isConnected;
+  if (刚新建) 更新弹条El = 确保更新弹条(doc);
+  应用弹条配色(更新弹条El!);
+  const msg = 更新弹条El!.querySelector('.dj-pill-msg');
   if (msg) msg.textContent = message || '导演编排中…';
-  更新弹条El.style.display = 'flex';
-  更新弹条El.style.animation = 'none';
-  void 更新弹条El.offsetWidth;
-  更新弹条El.style.animation = '';
-  清弹条计时器();
-  弹条计时器 = setInterval(() => {
-    const clock = 更新弹条El?.querySelector('.dj-pill-clock');
-    if (clock) clock.textContent = 弹条计时文本();
-  }, 1000);
+  更新弹条El!.style.display = 'flex';
+  if (刚新建) {
+    更新弹条El!.style.animation = 'none';
+    void 更新弹条El!.offsetWidth;
+    更新弹条El!.style.animation = '';
+  }
+  if (!弹条计时器) {
+    弹条计时器 = setInterval(() => {
+      const clock = 更新弹条El?.querySelector('.dj-pill-clock');
+      if (clock) clock.textContent = 弹条计时文本();
+    }, 1000);
+  }
   定位更新弹条();
 }
 
@@ -1253,7 +1323,6 @@ watch([更新中, () => updatingStore.message, panelOpen, () => 设置.value.导
     return;
   }
   if (!弹条开始时刻) 弹条开始时刻 = Date.now();
-  更新弹条El = 确保更新弹条(doc);
   同步弹条配色与可见性(doc, message);
 });
 
@@ -1402,6 +1471,7 @@ function 倒计时剩余文案(截止天: number, 状态: string): string {
   const 剩 = Math.round((Number(截止天) - 现天) * 10) / 10;
   return 剩 <= 0 ? `已到期（截止第 ${截止天} 天，现第 ${Math.round(现天 * 10) / 10} 天）` : `剩余 ${剩} 天（截止第 ${截止天} 天）`;
 }
+const 改势位状态 = (名: string, 状态: 势位状态 | null) => 命令.改势位状态(名, 状态);
 const 改诱惑交易状态 = (名: string, 状态: 诱惑状态 | null) => 命令.改诱惑交易状态(名, 状态);
 const 改局势退路状态 = (名: string, 状态: 局势退路状态 | null) => 命令.改局势退路状态(名, 状态);
 const 改立场裂缝 = (角色ID: string, 阶段: 裂缝阶段 | null) => 命令.改立场裂缝(角色ID, 阶段);
@@ -1478,13 +1548,27 @@ function 移到相邻项(e: KeyboardEvent, 方向: number) {
   const 兄弟 = 方向 > 0 ? 项?.nextElementSibling : 项?.previousElementSibling;
   if (兄弟 instanceof HTMLElement) 兄弟.focus();
 }
+const 挂载文档 = () => panelRef.value?.ownerDocument ?? rootEl.value?.ownerDocument ?? document;
+let 已绑文档: Document | null = null;
+function 记拖动松手(e: PointerEvent) {
+  if (球拖动起点 && Math.hypot(e.clientX - 球拖动起点.x, e.clientY - 球拖动起点.y) > 4) 球刚拖动过 = true;
+  球拖动起点 = null;
+}
 function 点外关下拉(e: MouseEvent) {
   const 目标 = e.target as HTMLElement | null;
   if (!目标 || !目标.closest || 目标.closest('.dj-ctl-dd')) return;
   打开的下拉.value = '';
 }
-onMounted(() => document.addEventListener('click', 点外关下拉));
-onUnmounted(() => document.removeEventListener('click', 点外关下拉));
+onMounted(() => {
+  已绑文档 = 挂载文档();
+  已绑文档.addEventListener('click', 点外关下拉);
+  已绑文档.addEventListener('pointerup', 记拖动松手);
+});
+onUnmounted(() => {
+  已绑文档?.removeEventListener('click', 点外关下拉);
+  已绑文档?.removeEventListener('pointerup', 记拖动松手);
+  已绑文档 = null;
+});
 
 const 展开集 = ref<string[]>(['报错']);
 function 切展开(键: string) {
@@ -1669,6 +1753,21 @@ const 三账分节配置 = computed<三账分节视图[]>(() => {
       onDelete: () => 改局势退路状态(s.名, null),
       lines: [{ text: `${s.涉及方}｜变数/脆弱点：${s.脆弱点或变数 || '—'}` }],
     })),
+    建三账分节('势位与威望', d.势位与威望, p => ({
+      key: p.名,
+      heading: p.名,
+      badges: p.层级 ? [{ text: p.层级 }] : undefined,
+      ddKey: `势${p.名}`,
+      label: '势位状态',
+      value: p.状态,
+      options: 势位状态列表,
+      onSelect: st => 改势位状态(p.名, st as 势位状态),
+      onDelete: () => 改势位状态(p.名, null),
+      lines: [
+        { text: `公开范围：${p.公开范围 || '—'}｜威慑：${p.威慑对象 || '—'}` },
+        ...(p.新层级敞口 ? [{ text: `新层级敞口：${p.新层级敞口}`, muted: true }] : []),
+      ],
+    })),
   ].filter((sec): sec is 三账分节视图 => !!sec);
 });
 const 三账为空 = computed(() => 三账分节配置.value.length === 0);
@@ -1847,7 +1946,7 @@ const 运行状态 = computed(() =>
     已剧终: 剧终.value,
     自动暂停: 离线.value.自动暂停,
     连败次数: 离线.value.连败次数,
-    单次报错: 最近提示.value?.type === 'error' ? 最近提示.value.message : '',
+    单次报错: '',
     最后失败原因: 离线.value.最后失败原因,
     最后失败时间: 离线.value.最后失败时间,
     平静: !!设置.value.导演.平静模式 || 玩家纸条.value.暂缓轮数 > 0,
@@ -1869,10 +1968,10 @@ const 球反馈 = computed(() => {
   return '';
 });
 const 球悬停 = computed(() => {
-  if (运行状态.value.级别 === 'stop') return '剧情导演：已停用（不调引擎、不注入）——在面板「设置」最上面打开';
   const 最后调用 = 账本.value.统计?.最后调用 ?? 0;
   return 球悬停文案(球状态.value, {
-    最后失败原因: 离线.value.最后失败原因 || (最近提示.value?.type === 'error' ? 最近提示.value.message : ''),
+    已停用: 运行状态.value.级别 === 'stop',
+    最后失败原因: 离线.value.最后失败原因,
     连败次数: 离线.value.连败次数,
     熔断阈值,
     上次节拍: 账本.value.当前指令?.节拍,
@@ -1895,10 +1994,10 @@ const 有必演 = computed(() => {
   if (账本.value.收官请求) return true;
   const 契约 = 账本.value.章回?.契约;
   if (契约 && (契约.义务 ?? []).length > 0) {
-    return (契约.义务 ?? []).some(义 => 义.状态 !== '已撤下' && !判定达成(义, 账本.value, '').达成);
+    return (契约.义务 ?? []).some(义 => 义.状态 !== '已撤下' && 义.状态 !== '已达成' && !判定达成(义, 账本.value, '').达成);
   }
   const 指令 = 账本.value.当前指令;
-  return !!指令 && (!!指令.必演 || (指令.前情 ?? []).length > 0);
+  return !!指令 && ((!!指令.必演 && 指令.必演 !== '无') || (指令.前情 ?? []).length > 0);
 });
 const 到期待办 = computed(() => (设置.value.导演.平静模式 || 玩家纸条.value.暂缓轮数 > 0 ? 取到期伏笔(账本.value) : []));
 
@@ -1968,22 +2067,19 @@ function 加红线() { const v = 新红线.value.trim(); if (v) 设置.value.导
 function 加保护角色() { const v = 新保护角色.value.trim(); if (v && !(设置.value.导演.保护角色 ?? []).includes(v)) 设置.value.导演.保护角色.push(v); 新保护角色.value = ''; }
 const 跳过本幕 = () => 命令.跳过本幕();
 const 手动推进 = () => 重新推进();
-function 同步平静与暂缓(暂缓轮数?: number) {
+function 切换平静模式(暂缓轮数?: Event | number) {
   const 当前 = 设置.value;
   if (!当前.启用导演) return;
-  const 有效平静 = !!当前.导演.平静模式 || (暂缓轮数 !== undefined ? 暂缓轮数 > 0 : 玩家纸条.value.暂缓轮数 > 0);
-  if (有效平静 || !平静前指令作废(账本.value)) {
+  const 暂缓中 = typeof 暂缓轮数 === 'number' ? 暂缓轮数 > 0 : 玩家纸条.value.暂缓轮数 > 0;
+  if (当前.导演.平静模式 || !平静前指令作废(账本.value)) {
+    sync编剧备忘(账本.value, 当前.导演.注入世界书条目, 当前).catch(error => console.warn('[剧情导演] 重写编剧备忘失败:', error));
+  } else if (暂缓中) {
     sync编剧备忘(账本.value, 当前.导演.注入世界书条目, 当前).catch(error => console.warn('[剧情导演] 重写编剧备忘失败:', error));
   }
   renew本幕指令(账本.value, 当前, !!死亡待决.value);
 }
-function 切换平静模式() {
-  const 当前 = 设置.value;
-  if (!当前.启用导演) return;
-  if (当前.导演.平静模式 || !平静前指令作废(账本.value)) {
-    sync编剧备忘(账本.value, 当前.导演.注入世界书条目, 当前).catch(error => console.warn('[剧情导演] 重写编剧备忘失败:', error));
-  }
-  renew本幕指令(账本.value, 当前, !!死亡待决.value);
+function 同步编剧备忘开关() {
+  if (设置.value.启用导演) sync编剧备忘(账本.value, 设置.value.导演.注入世界书条目, 设置.value).catch(e => console.warn('[剧情导演] 同步编剧备忘失败:', e));
 }
 const 切换总开关 = () => 命令.切换总开关();
 const 清空 = () => 命令.清空();
@@ -2077,6 +2173,27 @@ async function 点击清空向量缓存() {
   toastSuccess('已清空本地浏览器中的记忆向量缓存（不删任何记忆正文）', '剧情导演');
 }
 const 点击测试连接 = () => 执行测试连接(测试中, 测试结果);
+const 决策测试中 = ref(false);
+const 决策测试状态 = ref<决策测试结果 | null>(null);
+const 决策密钥数 = computed(() => 解析决策密钥池(设置.value.决策?.密钥).length);
+function 重置决策密钥() { 重置决策密钥状态(); toastSuccess('已重置决策密钥冷却状态', '剧情导演'); }
+async function 点击测试决策连接() {
+  决策测试中.value = true;
+  try {
+    立即保存设置(设置.value);
+    决策测试状态.value = await 测试决策接口(设置.value);
+  } catch (error) {
+    决策测试状态.value = {
+      ok: false,
+      总数: Math.max(1, 决策密钥数.value),
+      可用数: 0,
+      平均耗时ms: 0,
+      明细: [{ 序号: 1, 掩码: '', ok: false, 耗时ms: 0, 错误: error instanceof Error ? error.message : String(error) }],
+    };
+  } finally {
+    决策测试中.value = false;
+  }
+}
 
 const 指令草稿 = ref({ 节拍: '', 必演内容: '', 必演镜头外: false, 必演既成事实: false, 硬性要求: '' });
 const 契约草稿 = ref({ 预计场数: 12, 章调: '', 新增引用: '' });
@@ -2135,8 +2252,11 @@ function 套用接口预设(名: string) {
   立即保存设置(设置.value);
   toastSuccess(`已切换到接口预设「${名}」`, '剧情导演');
 }
+const 待删预设 = ref('');
+const 待确认导入 = ref(false);
 function 删除接口预设(名: string) {
   const 预设表 = 设置.value.接口预设;
+  待删预设.value = '';
   if (!预设表 || !(名 in 预设表)) return;
   delete 预设表[名];
   if (选中预设.value === 名) 选中预设.value = '';
@@ -2151,11 +2271,12 @@ async function 写入剪贴板(文本: string): Promise<boolean> {
     return true;
   } catch {
     try {
-      const 区 = document.createElement('textarea');
+      const d = 挂载文档();
+      const 区 = d.createElement('textarea');
       区.value = 文本;
-      document.body.appendChild(区);
+      d.body.appendChild(区);
       区.select();
-      const 成 = document.execCommand('copy');
+      const 成 = d.execCommand('copy');
       区.remove();
       return !!成;
     } catch {
@@ -2174,19 +2295,22 @@ async function 导出账本() {
   }
 }
 function 执行导入账本() {
+  待确认导入.value = false;
   const 结果 = 解析账本备份文本(导入文本.value);
   if (!结果.成功) return toastError(`导入失败：${结果.原因}`, '剧情导演');
   const 改前 = klona(账本.value);
-  stateStore.data = { ...结果.账本, 锚点楼层: 改前.锚点楼层, 处理到楼层: 改前.处理到楼层, 清空层: 改前.清空层 };
-  const 落盘成功 = 提交账本变更(stateStore.data, 设置.value, {
+  const 新账 = { ...结果.账本, 锚点楼层: 改前.锚点楼层, 处理到楼层: 改前.处理到楼层, 清空层: 改前.清空层 };
+  stateStore.data = 新账;
+  const 落盘成功 = 提交账本变更(新账, 设置.value, {
     重写备忘: !!设置.value.启用导演 && 设置.value.导演.注入世界书条目,
-    重注本幕: !!死亡待决.value,
+    重注本幕: !!新账.待决死亡 && !新账.死亡抉择,
   });
   if (!落盘成功) {
     stateStore.data = 改前;
     return toastError('导入落盘失败（请确认当前聊天已有至少一条楼层），已恢复原账本', '剧情导演');
   }
-  写已剧终(!!stateStore.data.已剧终);
+  if (新账.待决死亡 && !新账.死亡抉择) deathStore.markPending(); else deathStore.settle();
+  写已剧终(!!新账.已剧终);
   if (结果.书纲覆盖) {
     写书纲覆盖(结果.书纲覆盖);
     书纲覆盖.value = 结果.书纲覆盖;
@@ -2238,6 +2362,15 @@ watch(
   () => {
     书纲覆盖.value = 读书纲覆盖();
     玩家纸条.value = 读玩家纸条();
+    打开的下拉.value = '';
+    待确认危险.value = '';
+    待确认导入.value = false;
+    待删预设.value = '';
+    待否决.value = '';
+    待确认重写书纲.value = false;
+    待确认剧终.value = false;
+    待确认结算.value = false;
+    待确认落幕.value = false;
   },
 );
 const 快捷纸条意图 = [
@@ -2274,7 +2407,7 @@ function 设暂缓催戏(轮数: number) {
   const 新: 玩家纸条类型 = { ...读玩家纸条(), 暂缓轮数: 规范轮数 };
   if (!写玩家纸条(新)) return;
   玩家纸条.value = 新;
-  同步平静与暂缓(规范轮数);
+  切换平静模式(规范轮数);
   toastSuccess(新.暂缓轮数 > 0 ? `已暂缓催戏 ${新.暂缓轮数} 轮（只记账不下令，到期自动恢复）` : '已取消暂缓催戏，恢复正常编排', '剧情导演');
 }
 const 书纲挂靠 = computed(() => 挂靠伏笔(账本.value.书纲 ?? null, [...(账本.value.伏笔 ?? []), ...(账本.value.历史档案?.伏笔 ?? [])]));

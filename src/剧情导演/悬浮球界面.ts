@@ -19,14 +19,6 @@ function copyStylesTo(nestedDoc: Document) {
 
 $(() => {
   const app = createApp(悬浮球界面).use(pinia);
-  if (!document.getElementById('dj-orb-force-style')) {
-    const style = document.createElement('style');
-    style.id = 'dj-orb-force-style';
-    style.textContent = `
-      iframe[script_id] { border: none !important; outline: none !important; box-shadow: none !important; background: transparent !important; }
-      iframe[script_id]:focus, iframe[script_id]:focus-visible, iframe[script_id]:focus-within { outline: none !important; }`;
-    document.head.appendChild(style);
-  }
   清掉重复壳({
     兜底文档: document,
     scriptId: String(useHost().vars.scriptId()),
@@ -51,10 +43,18 @@ $(() => {
   const clearStyleCopyTimers = () => {
     while (styleCopyTimers.length > 0) window.clearTimeout(styleCopyTimers.pop());
   };
+  let mountedDoc: Document | null = null;
   $app.on('load', () => {
     const iframeEl = $app[0] as HTMLIFrameElement;
     const nestedDoc = iframeEl.contentDocument;
     if (!nestedDoc) return;
+    mountedDoc = nestedDoc;
+    if (!nestedDoc.getElementById('dj-orb-force-style')) {
+      const style = nestedDoc.createElement('style');
+      style.id = 'dj-orb-force-style';
+      style.textContent = 'html,body{border:none!important;outline:none!important;box-shadow:none!important;background:transparent!important;}';
+      nestedDoc.head.appendChild(style);
+    }
     copyStylesTo(nestedDoc);
     app.mount(nestedDoc.body);
     壳的app.set(iframeEl, app);
@@ -69,12 +69,13 @@ $(() => {
     clearStyleCopyTimers();
     app.unmount();
     $app.remove();
+    mountedDoc?.getElementById('dj-orb-force-style')?.remove();
     document.getElementById('dj-orb-force-style')?.remove();
     try {
       const pdoc = window.parent !== window ? window.parent.document : null;
       if (pdoc) {
-        ['dj-toast-style', 'dj-toast-stack', 'dj-toast-anchor', 'dj-orb-tip'].forEach(id => pdoc.getElementById(id)?.remove());
+        ['dj-toast-style', 'dj-toast-stack', 'dj-toast-anchor', 'dj-orb-tip', 'dj-pill-style', '剧情导演_更新弹条'].forEach(id => pdoc.getElementById(id)?.remove());
       }
-    } catch { /* 忽略父文档清理异常 */ }
+    } catch { /* ignore */ }
   });
 });

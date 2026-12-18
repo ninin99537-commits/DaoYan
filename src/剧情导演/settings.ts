@@ -11,18 +11,14 @@ let globalReadCache: Settings | null = null;
 let globalReadTime = 0;
 let 闸门: 写回闸门类型 | null = null;
 let 取消待保存定时器: (() => void) | null = null;
+let 冲刷待保存: (() => void) | null = null;
 
 function 取闸门(): 写回闸门类型 {
   if (!闸门) {
     闸门 = 建写回闸门(
       {
         读: () => useHost().vars.get({ type: 'global' })?.[SETTINGS_KEY],
-        写: 份 => {
-          useHost().vars.update(variables => {
-            variables[SETTINGS_KEY] = 份;
-            return variables;
-          }, { type: 'global' });
-        },
+        写: 份 => { useHost().vars.update(variables => ((variables[SETTINGS_KEY] = 份), variables), { type: 'global' }); },
       },
       { 收集删除: false },
     );
@@ -30,34 +26,14 @@ function 取闸门(): 写回闸门类型 {
   return 闸门;
 }
 
-function 关闸门() {
-  闸门 = null;
-}
+const 关闸门 = () => { 闸门 = null; };
+const invalidateReadCache = () => { globalReadCache = null; globalReadTime = 0; };
+const 是普通对象 = (value: unknown): value is Record<string, any> => !!value && typeof value === 'object' && !Array.isArray(value);
 
-function invalidateReadCache() {
-  globalReadCache = null;
-  globalReadTime = 0;
-}
+const 取关键开关 = (s: Settings) => [!!s.启用导演, !!s.导演?.平静模式, !!s.导演?.事前校准, !!s.导演?.自动接管, !!s.导演?.注入世界书条目, !!s.决策?.启用];
 
-function 是普通对象(value: unknown): value is Record<string, any> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
-function 取关键开关(s: Settings) {
-  return [
-    !!s.启用导演,
-    !!s.导演?.平静模式,
-    !!s.导演?.事前校准,
-    !!s.导演?.自动接管,
-    !!s.导演?.注入世界书条目,
-  ];
-}
-
-export function resetSettingsReadCacheForTest() {
-  取消待保存定时器?.();
-  invalidateReadCache();
-  关闸门();
-}
+export function resetSettingsReadCacheForTest() { 取消待保存定时器?.(); 冲刷待保存 = null; invalidateReadCache(); 关闸门(); }
+export function flushSettings(): void { 冲刷待保存?.(); }
 
 function 读全局设置(): { 设置: Settings; 成功: boolean } {
   const 失败 = (msg: string, detail?: unknown) => {
@@ -101,13 +77,9 @@ function saveToGlobalMerged(settings: Settings) {
 export const useSettingsStore = defineStore('daoyan-settings', () => {
   const settings = ref<Settings>(读全局设置().设置);
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
-  const 清待保存 = () => {
-    if (saveTimer !== null) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
-    }
-  };
+  const 清待保存 = () => { if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; } };
   取消待保存定时器 = 清待保存;
+  冲刷待保存 = () => { if (saveTimer === null) return; 清待保存(); saveToGlobalMerged(klona(settings.value)); };
   let 上次开关 = 取关键开关(settings.value);
   watch(
     settings,
@@ -137,6 +109,8 @@ export const useSettingsStore = defineStore('daoyan-settings', () => {
 export function 删除全局接口预设(预设名: string): boolean {
   const 名 = String(预设名 ?? '').trim();
   if (!名) return false;
+  取消待保存定时器?.();
+  if (!取闸门().可写回()) return false;
   try {
     useHost().vars.update(variables => {
       const 份 = variables[SETTINGS_KEY];
@@ -184,6 +158,8 @@ export function 迁移故事类型名(): { 从: string; 到: 故事类型 } | nu
       return variables;
     }, { type: 'global' });
     invalidateReadCache();
+    读全局设置();
+    try { const store = useSettingsStore(); if (store.settings.导演.类型 !== 新值) store.settings.导演.类型 = 新值; } catch { /* ignore */ }
     console.info(`[剧情导演] 故事类型已改名: 「${旧值}」→「${新值}」（只是名字改了, 你选的东西没变）`);
     return { 从: 旧值, 到: 新值 };
   } catch {
@@ -213,6 +189,12 @@ export function 清掉旧版残留键(): string[] {
     }, { type: 'global' });
     if (新档 !== null) console.info(`[剧情导演] 「真实命运模式」已并进档位: 你之前开着它, 强度档位已提到第 ${新档} 档`);
     invalidateReadCache();
+    读全局设置();
+    try {
+      const store = useSettingsStore();
+      if (新档 !== null && store.settings.导演.强度档位 !== 新档) store.settings.导演.强度档位 = 新档;
+      if ('真实命运模式' in store.settings) delete store.settings.真实命运模式;
+    } catch { /* ignore */ }
     return [...命中, ...命中导演.map(key => `导演.${key}`)];
   } catch {
     return [];

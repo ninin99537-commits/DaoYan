@@ -56,11 +56,12 @@ function createHostPreSend(): HostPreSend {
         abortCurrentEmitFallback = false;
         return shouldAbort;
       };
+      const 实例标识 = Symbol('abortGateOwner');
       if (source && typeof source.emit === 'function') {
         const existing = (source as any)[ABORT_GATE_TAG];
-        if (existing && typeof existing.setHooks === 'function') existing.setHooks(onBeforeEmit, onCheckAbort);
+        if (existing && typeof existing.setHooks === 'function') existing.setHooks(onBeforeEmit, onCheckAbort, 实例标识);
         else {
-          let beforeHook = onBeforeEmit, checkHook = onCheckAbort, foregroundEmitDepth = 0;
+          let beforeHook = onBeforeEmit, checkHook = onCheckAbort, owner: symbol | null = 实例标识, foregroundEmitDepth = 0;
           originalEmit = source.emit;
           wrappedEmit = function (this: unknown, event: string, ...args: any[]) {
             if (event !== gacType || !isUserForegroundSend(args) || foregroundEmitDepth > 0) return originalEmit.call(this, event, ...args);
@@ -74,7 +75,10 @@ function createHostPreSend(): HostPreSend {
             })();
           };
           source.emit = wrappedEmit;
-          (source as any)[ABORT_GATE_TAG] = { setHooks(b: () => void, c: (params: any) => boolean) { beforeHook = b; checkHook = c; } };
+          (source as any)[ABORT_GATE_TAG] = {
+            setHooks(b: () => void, c: (params: any) => boolean, id: symbol | null = null) { beforeHook = b; checkHook = c; owner = id; },
+            isOwner: (id: symbol) => owner === id,
+          };
         }
       }
       return () => {
@@ -82,9 +86,10 @@ function createHostPreSend(): HostPreSend {
         unwrapped = true; activeStopHandler = null;
         tryOr(() => doc?.removeEventListener('click', onCaptureClick, true), undefined);
         tryOr(() => stopEventHandle?.stop?.(), undefined);
-        if (source && (source as any)[ABORT_GATE_TAG]) {
+        const gate = source && (source as any)[ABORT_GATE_TAG];
+        if (gate && (!gate.isOwner || gate.isOwner(实例标识))) {
           if (originalEmit && source.emit === wrappedEmit) { source.emit = originalEmit; delete (source as any)[ABORT_GATE_TAG]; }
-          else (source as any)[ABORT_GATE_TAG].setHooks(() => {}, () => false);
+          else gate.setHooks(() => {}, () => false, null);
         }
       };
     },
@@ -139,7 +144,7 @@ function createTavernHost(): Host {
       onGenerationAfterCommands: l => eventOn(tavern_events.GENERATION_AFTER_COMMANDS, l),
       onGenerationAfterCommandsLast: l => {
         if (typeof eventMakeLast === 'function') {
-          try { return eventMakeLast(tavern_events.GENERATION_AFTER_COMMANDS, l); } catch {}
+          try { return eventMakeLast(tavern_events.GENERATION_AFTER_COMMANDS, l); } catch { /* ignore */ }
         }
         return eventOn(tavern_events.GENERATION_AFTER_COMMANDS, l);
       },

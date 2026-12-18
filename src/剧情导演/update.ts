@@ -21,8 +21,10 @@ import { 核验章末, 维护契约, 强制开新章, 渲染章末复盘 } from 
 import { 采集本轮输入, 最新AI回复楼层 } from './取料';
 import { 盖章证据 } from './证据链';
 import { 校验镜头外改动, 镜头外审计行 } from './镜头外';
-import { 写回被改变计数, 写强度 } from './推进写回';
+import { 写回被改变计数 } from './推进写回';
 import { 渲染核验结论, 渲染核验说明, 渲染本幕意图 } from './可观测摘要';
+import { 执行导演后置质检, 应用导演后置质检 } from './决策模型';
+import { 取不知情说法 } from './知情';
 
 let isUpdating = false;
 let pendingRetry = false;
@@ -136,7 +138,7 @@ export function 中止导演推进(原因 = '总开关已关闭'): void {
   pendingRetry = false;
   if (isUpdating) {
     console.info(`[剧情导演] 已中止在途推进（${原因}）`);
-    try { useUpdatingStore().cancel(); } catch {}
+    try { useUpdatingStore().cancel(); } catch { /* ignore */ }
   }
 }
 
@@ -252,7 +254,7 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       上一道未下发: prevUnsent,
       接管轮数: settings.导演.接管轮数,
     });
-    const 账本 = 应用.账本;
+    let 账本 = 应用.账本;
     let 章末复盘 = '';
     if (!平静 && !暂缓冷静) {
       const sameCh = !!data.章回 && !!账本.章回 && Number(data.章回.章号) === Number(账本.章回.章号);
@@ -262,21 +264,6 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
         章末复盘 = 渲染章末复盘(应用.换章结账.契约, 应用.换章结账.结果, 账本.张力?.最近节拍 ?? [], 应用.换章结账.章号);
       } else if (chEnd.结果.length) {
         章末复盘 = 渲染章末复盘(data.章回?.契约 ?? 账本.章回?.契约, chEnd.结果, 账本.张力?.最近节拍 ?? [], Number(data.章回?.章号 ?? 账本.章回?.章号) || undefined);
-      }
-      for (const esc of new Set(chEnd.应加码)) {
-        if (esc === '代价落账') {
-          for (const drop of chEnd.应撤下) {
-            const target = String(drop.目标引用 ?? '').trim();
-            账本.代价 = [...(账本.代价 ?? []), {
-              楼层: anchorFloor, 章号: Number(账本.章回?.章号) || 0,
-              内容: `义务「${target}」连续落空被撤下，代价待导演补演（世界已记账，不许当作没发生）`,
-              类型: '其他', 落点: target || undefined, 核验: target ? '已核' : '存疑',
-            }];
-          }
-          账本.统计 = { ...(账本.统计 ?? { 引擎调用次数: 0, 最后调用: 0 }), 未付代价: (Number(账本.统计?.未付代价) || 0) + chEnd.应撤下.length };
-        } else if (esc.startsWith('冲突强度:')) {
-          写强度(账本, esc.slice('冲突强度:'.length).replace(/^冲突\s*[:：]\s*/, '').trim(), '加一');
-        }
       }
       if ((Number(data.已分析轮数) || 0) + 1 >= settings.导演.接管轮数) {
         const nextAct = parsed?.下一幕 as any;
@@ -294,7 +281,7 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       ? [...(collected.输入.索引项 ?? []), ...(账本.内置记忆 ?? []).map(x => ({ 记忆引用: x.编码 })), ...(data.内置记忆 ?? []).map(x => ({ 记忆引用: x.编码 }))]
       : collected.输入.索引项;
     账本.待读队列 = 更新待读队列(data.待读队列, collected.输入.已读引用, parsed, anchorFloor, validIdx);
-    if (!String(账本.当前视角 ?? '').trim()) { try { const n = useHost().persona.name(); if (n) 账本.当前视角 = n; } catch {} }
+    if (!String(账本.当前视角 ?? '').trim()) { try { const n = useHost().persona.name(); if (n) 账本.当前视角 = n; } catch { /* ignore */ } }
 
     const 新死亡 = 应用.核验.主角死亡;
     const 真实命运 = 取命运规则(settings.导演.强度档位).主角死亡续演;
@@ -319,7 +306,8 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       if (构造.指令) 账本.下一指令编号 = 构造.指令.编号 + 1;
     }
     if (账本.收官请求) {
-      const 已走 = Math.max(0, Number(data.终局步) || 0);
+      const 原步 = Math.max(0, Number(data.终局步) || 0);
+      const 已走 = 构造.指令 && 新楼层 && 原步 === 0 ? 1 : 原步;
       账本.终局步 = 构造.指令 && 新楼层 ? Math.min(5, 已走 + 1) : 已走;
     } else {
       账本.终局步 = 0;
@@ -386,6 +374,23 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
     if (mergedMem.length) 账本.内置记忆 = mergedMem;
     else delete 账本.内置记忆;
 
+    let 后置质检备注: string[] = [];
+    if (!平静 && !暂缓冷静 && settings.决策?.启用 && settings.决策?.后置质检) {
+      const 质检镜头外 = (collected.输入.镜头外候选 ?? []).map(c => ({ 角色ID: c.角色ID, 不知情: collected.输入.不知情表 ? 取不知情说法(collected.输入.不知情表, c.角色ID) : [] }));
+      const 质检结果 = await 执行导演后置质检({ settings, 旧账本: data, 新账本: 账本, 正文: reply, 已读纪要: collected.输入.纪要块, 镜头外候选: 质检镜头外, signal: abortSignal });
+      if (abortSignal.aborted) throw new Error('aborted');
+      if (!getSettings().启用导演 || 已换聊天(发起聊天)) { pendingRetry = false; console.warn('[剧情导演] 后置质检期间已停用或切换聊天，本轮结果作废'); return; }
+      const 质检应用 = 应用导演后置质检({ 旧账本: data, 新账本: 账本, 质检结果, 处置: settings.决策.质检处置 ?? '仅告警' });
+      if (质检应用.备注.length > 0) { 后置质检备注 = 质检应用.备注; console.info('[剧情导演·后置质检]', 质检应用.备注.join('；')); }
+      if (质检应用.拦截数 > 0) {
+        账本 = 质检应用.账本;
+        if (新死亡 && 质检结果?.命中.some(h => h.维度 === 'grounding' && h.目标 === `角色死亡:${data.当前视角}`)) {
+          账本.待决死亡 = data.待决死亡; 账本.当前视角 = data.当前视角; 账本.续演视角 = data.续演视角;
+          if (账本.待决死亡) useDeathStore().markPending(); else useDeathStore().settle();
+        }
+      }
+    }
+
     const 落盘 = 保存推进结果(账本, anchorFloor);
     const stateStore = useStateStore();
     if (!落盘.落盘) {
@@ -413,6 +418,7 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
         ...导演备注.map(行 => `[导演] ${行}`),
         ...(构造.调整.length > 0 ? 构造.调整.map(行 => `[代码] ${行}`) : ['[代码] 本轮无代码规则介入']),
         `[代码] ${镜头外日志}`,
+        ...后置质检备注.map(行 => `[决策质检] ${行}`),
         ...(章末复盘 ? [`[代码] ${章末复盘.split('\n').join(' / ')}`] : []),
       ],
     });
@@ -424,13 +430,16 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
     sync本幕指令(落盘.数据, nowSettings, !!落盘.数据.待决死亡);
 
     const 用时秒 = Math.max(0, Math.round((Date.now() - 开始时刻) / 1000));
-    const chProg = 落盘.数据.章回 ? `第 ${落盘.数据.章回.章号} 章 · ${落盘.数据.章回.进度}` : '(冷启动·仅记账)';
-    console.info(`[剧情导演] 编排完成: ${chProg} · 用时 ${用时秒}s (伏笔 ${落盘.数据.伏笔.length}, 冲突 ${落盘.数据.冲突.length}, 弧线 ${落盘.数据.弧线.length})`);
     const tk = settings.导演.接管轮数;
+    const 冷启动中 = 落盘.数据.已分析轮数 < tk;
+    const chProg = 落盘.数据.章回 ? `第 ${落盘.数据.章回.章号} 章 · ${落盘.数据.章回.进度}` : 冷启动中 ? '(冷启动·仅记账)' : '(仅记账)';
+    console.info(`[剧情导演] 编排完成: ${chProg} · 用时 ${用时秒}s (伏笔 ${落盘.数据.伏笔.length}, 冲突 ${落盘.数据.冲突.length}, 弧线 ${落盘.数据.弧线.length})`);
     const hasContract = !!(落盘.数据.章回?.契约 && (落盘.数据.章回.契约.义务 ?? []).length > 0);
     const 完成文案 = hasContract
       ? `编排完成：第 ${落盘.数据.章回!.章号} 章（${落盘.数据.章回!.契约!.义务.length} 条义务）· 用时 ${用时秒}s`
-      : `已记账（冷启动 第 ${落盘.数据.已分析轮数}/${Math.max(1, tk - 1)} 轮 · 第 ${tk} 轮起下令）· 用时 ${用时秒}s`;
+      : 冷启动中
+        ? `已记账（冷启动 第 ${落盘.数据.已分析轮数}/${Math.max(1, tk - 1)} 轮 · 第 ${tk} 轮起下令）· 用时 ${用时秒}s`
+        : `已记账（${平静 || 暂缓冷静 ? '平静/暂缓' : '暂无契约'}）· 用时 ${用时秒}s`;
     toastSuccess(`剧情导演: ${完成文案}`, '剧情导演');
 
     if (nowSettings.启用导演 && collected.输入.记忆来源 === '内置记忆') {
@@ -521,7 +530,11 @@ function 已换聊天(发起聊天: string | null): boolean {
 export const 取撤销楼层 = (锚点楼层: number, 最新楼: number): number => (锚点楼层 < 0 || 最新楼 < 0 ? -1 : 锚点楼层 >= 最新楼 ? 锚点楼层 : -1);
 
 export async function 重新推进(): Promise<void> {
-  if (!getSettings().启用导演) { toastWarning('剧情导演总开关已关闭，请先开启后再推进', '剧情导演'); return; }
+  const settings = getSettings();
+  if (!settings.启用导演) { toastWarning('剧情导演总开关已关闭，请先开启后再推进', '剧情导演'); return; }
+  if (isUpdating) { toastWarning('剧情导演正在推进中，请稍候', '剧情导演'); return; }
+  const diag = 诊断接口配置(settings.接口);
+  if (!diag.可用) { toastError(`剧情导演: ${diag.提示}`, '剧情导演·接口未就绪'); return; }
   const data = loadData();
   const 撤 = 取撤销楼层(Number(data.锚点楼层 ?? -1), 最新AI回复楼层(useHost()));
   if (撤 >= 0) discardSnapshotAt(撤);

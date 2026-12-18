@@ -5,56 +5,24 @@ import type { 导演账本 } from './schema';
 import type { 往返尝试 } from '../共用/模型往返';
 
 export { clearAllData, discardSnapshotAt, emptyData, loadData, SNAPSHOT_LIMIT, STORAGE_KEY, saveData, writeStateSnapshot, 保存推进结果, 读离线状态, 读已剧终, 写已剧终, 清推进失败, 设自动暂停, 记推进失败, 熔断阈值, empty离线 };
+export { WORLDBOOK_ENTRY_NAME } from './世界书落点';
 export type { 存档结果, 离线状态 };
 
-export const WORLDBOOK_ENTRY_NAME = '【剧情导演】编剧备忘';
 export const UI_KEY = '剧情导演_界面';
 
 export const useStateStore = defineStore('daoyan-state', () => {
   const data = ref<导演账本>(loadData());
-  const reload = () => {
-    data.value = loadData();
-  };
-  const save = () => saveData(data.value);
-  return { data, reload, save };
+  return { data, reload: () => { data.value = loadData(); }, save: () => saveData(data.value) };
 });
 
-export interface DebugLog {
-  time: number;
-  model: string;
-  replyIds: number[];
-  replyPreview: string;
-  request: string;
-  response: string;
-  error: string;
-  备注: string[];
-  尝试?: 往返尝试[];
-}
-
-const 空调试记录 = (): DebugLog => ({
-  time: 0,
-  model: '',
-  replyIds: [],
-  replyPreview: '',
-  request: '',
-  response: '',
-  error: '',
-  备注: [],
-  尝试: [],
-});
+export interface DebugLog { time: number; model: string; replyIds: number[]; replyPreview: string; request: string; response: string; error: string; 备注: string[]; 尝试?: 往返尝试[]; }
+const 空调试记录 = (): DebugLog => ({ time: 0, model: '', replyIds: [], replyPreview: '', request: '', response: '', error: '', 备注: [], 尝试: [] });
 
 export const useDebugStore = defineStore('daoyan-debug', () => {
   const log = ref<DebugLog | null>(null);
-  const record = (partial: Partial<DebugLog>) => {
-    log.value = { ...空调试记录(), ...(log.value ?? {}), ...partial, time: partial.time ?? Date.now() };
-  };
-  const 开始新记录 = (partial: Partial<DebugLog>) => {
-    log.value = { ...空调试记录(), ...partial, time: partial.time ?? Date.now() };
-  };
-  const clear = () => {
-    log.value = null;
-  };
-  return { log, record, 开始新记录, clear };
+  const record = (partial: Partial<DebugLog>) => { log.value = { ...空调试记录(), ...(log.value ?? {}), ...partial, time: partial.time ?? Date.now() }; };
+  const 开始新记录 = (partial: Partial<DebugLog>) => { log.value = { ...空调试记录(), ...partial, time: partial.time ?? Date.now() }; };
+  return { log, record, 开始新记录, clear: () => { log.value = null; } };
 });
 
 export const useConsoleStore = defineStore('daoyan-console', () => {
@@ -89,22 +57,18 @@ export function captureConsole() {
     for (const type of ['log', 'warn', 'error', 'info'] as const) {
       const original = console[type];
       const wrapper = (...args: unknown[]) => {
-        try {
-          store.record(type, ...args);
-        } catch {}
+        try { store.record(type, ...args); } catch { /* ignore */ }
         return original.apply(console, args);
       };
       console[type] = wrapper;
       已接管控制台.push({ type, original, wrapper });
     }
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 export function restoreConsole() {
   for (const { type, original, wrapper } of 已接管控制台) {
-    try {
-      if (console[type] === wrapper) console[type] = original;
-    } catch {}
+    try { if (console[type] === wrapper) console[type] = original; } catch { /* ignore */ }
   }
   已接管控制台 = [];
 }

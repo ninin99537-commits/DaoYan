@@ -1,7 +1,6 @@
 import type { 导演账本, 章义务, 章契约, 波形阶段, 义务维度, 章回 } from './schema';
 import { 是终态 } from './字段表';
 import { 证据验真, 证据可用 } from './证据链';
-import { 是过客角色 } from './账本数据';
 
 export const 章长区间: Record<'日常' | '推进' | '重量级', { 最少: number; 最多: number }> = {
   日常: { 最少: 8, 最多: 12 },
@@ -91,6 +90,7 @@ export function 波形建议(账本: 导演账本, 当前层?: number, 阈值 = 
   if (low >= 阈值) return { 阶段: '转折', 理由: `连续 ${low} 场低张力 → 该翻一次，别再蓄势` };
   if (ratio >= 0.5 && c.波形 !== '转折' && c.波形 !== '收势') return { 阶段: '转折', 理由: `已演 ${played}/${total} 场（过半）而波形仍是蓄势 → 强制转折` };
   if (c.波形 === '转折') return { 阶段: '收势', 理由: '上一段已是转折 → 进入收势' };
+  if (c.波形 === '收势') return { 阶段: '收势', 理由: '已进入收势 → 保持收束直到收章' };
   return { 阶段: '蓄势', 理由: `已演 ${played}/${total} 场，仍在蓄势期` };
 }
 
@@ -241,7 +241,7 @@ export function 渲染契约摘要(契约: 章契约 | null | undefined, 当前�
   if (!契约) return '';
   const total = Math.max(1, Math.round(num(契约.预计场数)));
   const cur = Math.max(1, Math.round(num(当前场) || 1));
-  const rem = (契约.义务 ?? []).filter(x => x.状态 !== '已撤下' && (账本 ? !判定达成(x, 账本, '').达成 : x.状态 === '顺延中'));
+  const rem = (契约.义务 ?? []).filter(x => x.状态 !== '已撤下' && x.状态 !== '已达成' && (账本 ? !判定达成(x, 账本, '').达成 : x.状态 === '顺延中'));
   const 块: string[] = [];
   块.push(`【本章】第 ${cur} 场 / 预计 ${total} 场`);
   块.push(rem.length ? `【剩余义务】${rem.map((x, i) => `${'①②③④⑤'[i] ?? `(${i + 1})`} ${renderAnchor(x, 账本)}`).join('  ')}` : '【剩余义务】（无）');
@@ -273,6 +273,20 @@ interface Candidate { 维度: 义务维度; 目标引用: string; 急迫度: num
 const FORESHADOW_URG: Record<string, number> = { 待兑现: 0, 发酵: 1, 潜伏: 2, 埋下: 3 };
 const CONFLICT_URG: Record<string, number> = { 收束: 0, 决战: 1, 僵持: 2, 升级: 3, 铺垫: 4 };
 
+const 是过客 = (m: any, b: 导演账本): boolean => {
+  const id = trim(m?.角色ID);
+  const 挂钩 = id === trim(b.书纲?.B线?.谁) || id === trim(b.书纲?.宿命镜像?.谁)
+    || (b.章回?.契约?.义务 ?? []).some(x => x.状态 !== '已撤下' && trim(x.目标引用) === `角色:${id}`)
+    || (b.弧线 ?? []).some(x => !是终态.弧线(x) && trim(x?.角色) === id)
+    || (b.冲突 ?? []).some(x => !是终态.冲突(x) && trim(x?.对立面).split(/[、，,；;/|&]+/).some(s => s.trim() === id))
+    || (b.伏笔 ?? []).some(x => !是终态.伏笔(x) && [...(x.关联角色 ?? []), ...(x.知情角色 ?? [])].some(r => trim(r) === id));
+  if (挂钩 || num(m?.登场场数) >= 2 || m?.定位 === '核心' || m?.定位 === '配角'
+    || (m?.持久后果 ?? []).some((x: any) => x?.状态 === '持续' || x?.状态 === '已缓解')
+    || (m?.永久后果 ?? []).some((x: any) => !!trim(x)) || (!!m?.立场裂缝 && m.立场裂缝.阶段 !== '已化解')) return false;
+  if (m?.定位 === '过客') return true;
+  return !((!!m?.状态 && m.状态 !== '活跃') || [...(m?.独立目标 ?? []), ...(m?.未竟计划 ?? []), ...(m?.承诺与债务 ?? [])].some(x => !!trim(x)) || (m?.当前关系 ?? []).some((r: any) => !!trim(r?.未解矛盾)));
+};
+
 function collectCandidates(b: 导演账本, protectedRoles: string[]): Candidate[] {
   const out: Candidate[] = [];
   const prot = toSet(protectedRoles);
@@ -289,7 +303,7 @@ function collectCandidates(b: 导演账本, protectedRoles: string[]): Candidate
   const arcRoles = toSet((b.弧线 ?? []).map(x => (x as any).角色));
   for (const m of b.角色命运 ?? []) {
     const id = trim((m as any).角色ID);
-    if (!id || protags.has(id) || prot.has(id) || EXIT_STATES.includes(String((m as any).状态 ?? '')) || 是过客角色(m, b, protectedRoles)) continue;
+    if (!id || protags.has(id) || prot.has(id) || EXIT_STATES.includes(String((m as any).状态 ?? '')) || 是过客(m, b)) continue;
     const hasArc = arcRoles.has(id);
     const hasPlan = ((m as any).未竟计划 ?? []).length > 0;
     const rels = ((m as any).当前关系 ?? []).filter((r: any) => trim(r?.未解矛盾).length > 0);

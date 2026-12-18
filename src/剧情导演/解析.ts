@@ -1,4 +1,4 @@
-import json5 from 'json5';
+import { parse as parseJson5 } from 'json5';
 import { 去信封 } from '../共用/去信封';
 
 function 扫描字符串尾(text: string, startQuote: number): number {
@@ -135,13 +135,13 @@ function repairBraceAndKnowKey(text: string, fixStrayClose: boolean): string {
 }
 
 function repairStructuralSlips(text: string): string {
-  let fixed = 字符计数(text, /"/g) % 2 === 1 ? text.replace(/([{,]\s*"[^"\r\n:{}[\]]{1,40}):(\s*(?:true|false|null|-?\d+(?:\.\d+)?|["[{]))/g, '$1":$2') : text;
+  const fixed = 字符计数(text, /"/g) % 2 === 1 ? text.replace(/([{,]\s*"[^"\r\n:{}[\]]{1,40}):(\s*(?:true|false|null|-?\d+(?:\.\d+)?|["[{]))/g, '$1":$2') : text;
   return repairBraceAndKnowKey(fixed, 字符计数(fixed, /\}/g) > 字符计数(fixed, /\{/g));
 }
 
 function tryParseCandidates(candidates: string[]): { director: any; hasDirector: boolean; fallback: any; hasFallback: boolean; lastError: unknown } {
   let fallback: any = null, hasFallback = false, lastError: unknown = null;
-  const parsers = [(t: string) => JSON.parse(t), (t: string) => json5.parse(t)];
+  const parsers = [(t: string) => JSON.parse(t), (t: string) => parseJson5(t)];
   for (const candidate of candidates) {
     const stripped = stripThinkingFields(candidate);
     const variants = [...new Set([...(stripped !== candidate ? [escapeRawControlCharsInStrings(stripped), stripped] : []), escapeRawControlCharsInStrings(candidate), candidate])];

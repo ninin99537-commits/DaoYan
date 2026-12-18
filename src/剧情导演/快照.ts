@@ -3,11 +3,11 @@ import type { 导演账本 } from './schema';
 import { getSettings } from './settings';
 import { toastError, toastWarning } from './toast';
 import { 错误文本 } from './世界书落点';
-import { STORAGE_KEY, DATA_VERSION, 写玩家纸条, 读玩家纸条, 空玩家纸条, 读聊天内置记忆, 内置记忆等价, 读历史档案池, emptyMeta, loadMeta, saveMeta, 读书纲覆盖, type ChatMeta } from './运行状态';
+import { STORAGE_KEY, DATA_VERSION, 历史档案池键, 写玩家纸条, 读玩家纸条, 空玩家纸条, 读聊天内置记忆, 内置记忆等价, 读历史档案池, emptyMeta, loadMeta, saveMeta, 读书纲覆盖, 写书纲覆盖, type ChatMeta } from './运行状态';
 import { 清空待合并内置记忆, 合并内置记忆 } from './导演记忆';
-import { 取最新有效, type 快照存储 } from '../共用/楼层快照';
+import { 取最新有效, type 快照存储, type 快照载荷 as 楼层快照载荷 } from '../共用/楼层快照';
 import { emptyData, sanitizeSnapshot, 快照载荷 } from './账本迁移';
-import { 叠加覆盖 } from './书纲';
+import { 叠加覆盖, 空书纲覆盖 } from './书纲';
 
 export { STORAGE_KEY } from './运行状态';
 export const SNAPSHOT_LIMIT = 30;
@@ -18,19 +18,22 @@ export { 请求收官, 落定剧终, 解除剧终 } from './终局';
 
 let 读取降级已提示 = false;
 let 读取降级次数 = 0;
+let 读降级锁定 = false;
 
 export const 账本读取降级计数 = (): number => 读取降级次数;
-export function 重置账本读取降级(): void { 读取降级已提示 = false; 读取降级次数 = 0; }
+export function 重置账本读取降级(): void { 读取降级已提示 = false; 读取降级次数 = 0; 读降级锁定 = false; }
 
 function 提示读取降级(原因: string): void {
   if (读取降级已提示) return;
   读取降级已提示 = true;
   console.warn(`[剧情导演] 账本暂时读不到（${原因}）—— 会自动重试`);
-  try { toastWarning('剧情导演: 账本暂时读不到（聊天可能还在加载）—— 会自动重试, 不用手动处理', '剧情导演'); } catch {}
+  try { toastWarning('剧情导演: 账本暂时读不到（聊天可能还在加载）—— 会自动重试, 不用手动处理', '剧情导演'); } catch { /* ignore */ }
 }
 
-const 删楼层快照 = (floorId: number): void => { try { useHost().vars.del(STORAGE_KEY, { type: 'message', message_id: floorId }); } catch {} };
+const 删楼层快照 = (floorId: number): void => { try { useHost().vars.del(STORAGE_KEY, { type: 'message', message_id: floorId }); } catch { /* ignore */ } };
+const 读楼层快照 = (floorId: number): 楼层快照载荷 | null => { try { const raw = useHost().vars.get({ type: 'message', message_id: floorId })?.[STORAGE_KEY]; return raw && typeof raw === 'object' ? (raw as 楼层快照载荷) : null; } catch { return null; } };
 const 读末层安全 = (): number => { try { return useHost().chat.lastMessageId(); } catch { return -1; } };
+const 读当前聊天ID = (): string => { try { return String(useHost().chat.currentChatId?.() ?? '').trim(); } catch { return ''; } };
 const 楼层存在 = (楼层: number): boolean => { try { return !!useHost().chat.messages(楼层)[0]; } catch { return false; } };
 
 function 清理失效索引(meta: ChatMeta, 已删楼层: number[]): void {
@@ -50,10 +53,12 @@ export function loadData(): 导演账本 {
     // I-S2: 没有护栏时会误删索引，此处统一交由内核过滤
     const 读结果 = 取最新有效(建快照存储());
     if (读结果.未就绪) {
+      读降级锁定 = true;
       读取降级次数 += 1;
       提示读取降级(`${floors.length} 份快照登记着, 但读不到当前聊天楼层`);
       return { ...emptyData(), 清空层: meta.清空层, 已剧终: !!meta.已剧终 };
     }
+    读降级锁定 = 读结果.平台状态可疑;
     清理失效索引(meta, 读结果.已删楼层);
     if (读结果.载荷) {
       const snapshot = 解引用历史档案(读结果.载荷, 读历史档案池());
@@ -82,7 +87,7 @@ const 建快照存储 = (): 快照存储 => ({
   读索引: () => ({ 快照楼层: [...loadMeta().快照楼层] }),
   写索引: () => false,
   楼层还在: 楼层存在,
-  读楼层: 楼层 => { try { const raw = useHost().vars.get({ type: 'message', message_id: 楼层 })?.[STORAGE_KEY]; return raw && typeof raw === 'object' ? (raw as any) : null; } catch { return null; } },
+  读楼层: 读楼层快照,
   写楼层: () => { throw new Error('[剧情导演] 读路径不该写楼层'); },
   删楼层: 删楼层快照,
   末层: () => useHost().chat.lastMessageId(),
@@ -146,15 +151,15 @@ let 孤儿清理水位: { 聊天: string; 锚点: number } | null = null;
 function 清理孤儿快照楼层(anchorFloor: number, retained: number[], 强制全扫 = false): void {
   const retainedSet = new Set(retained);
   let 聊天: string | null = null;
-  try { 聊天 = useHost().chat.currentChatId?.() ?? null; } catch {}
+  try { 聊天 = useHost().chat.currentChatId?.() ?? null; } catch { /* ignore */ }
   const 实时末层 = 读末层安全();
   const 同聊 = 孤儿清理水位 !== null && 聊天 !== null && 孤儿清理水位.聊天 === 聊天;
   const 回退到水位前 = 同聊 && (anchorFloor < 孤儿清理水位!.锚点 || (实时末层 >= 0 && 实时末层 < 孤儿清理水位!.锚点));
-  if (回退到水位前) 孤儿清理水位 = { 聊天: 聊天!, 锚点: 0 };
+  if (回退到水位前) 孤儿清理水位 = { 聊天:聊天!, 锚点: 0 };
   const 起始 = !强制全扫 && !回退到水位前 && 同聊 && anchorFloor >= 孤儿清理水位!.锚点 ? Math.max(0, 孤儿清理水位!.锚点) : 0;
   for (let fid = 起始; fid <= anchorFloor; fid++) {
     if (retainedSet.has(fid)) continue;
-    try { const fv = useHost().vars.get({ type: 'message', message_id: fid }); if (fv && Object.prototype.hasOwnProperty.call(fv, STORAGE_KEY)) 删楼层快照(fid); } catch {}
+    try { const fv = useHost().vars.get({ type: 'message', message_id: fid }); if (fv && Object.prototype.hasOwnProperty.call(fv, STORAGE_KEY)) 删楼层快照(fid); } catch { /* ignore */ }
   }
   if (聊天 !== null) 孤儿清理水位 = { 聊天, 锚点: anchorFloor };
 }
@@ -172,7 +177,7 @@ function buildSnapshotPayload(data: 导演账本, anchorFloor: number, processed
 }
 
 function snapshotLimit(): number {
-  try { const configured = getSettings().导演.快照保留份数; if (Number.isFinite(configured) && configured >= 1) return Math.min(100, Math.round(configured)); } catch {}
+  try { const configured = getSettings().导演.快照保留份数; if (Number.isFinite(configured) && configured >= 1) return Math.min(100, Math.round(configured)); } catch { /* ignore */ }
   return SNAPSHOT_LIMIT;
 }
 
@@ -181,40 +186,59 @@ export function writeStateSnapshot(data: 导演账本, anchorFloor: number, proc
   const 构建 = buildSnapshotPayload(data, anchorFloor, processedFloor, 读历史档案池());
   if (!构建) { console.warn(`[剧情导演] 楼层 #${anchorFloor} 不存在, 无法保存快照`); return false; }
   const { payload, 新增档案池 } = 构建;
+  const 原快照楼层 = [...meta.快照楼层], 原有同层快照 = 原快照楼层.includes(anchorFloor), 原清空层 = meta.清空层;
+  const 原楼层快照 = 原有同层快照 ? 读楼层快照(anchorFloor) : null;
   try {
     useHost().vars.update(variables => ((variables[STORAGE_KEY] = payload), variables), { type: 'message', message_id: payload.楼层 });
   } catch (error) { console.error(`[剧情导演] 写入楼层快照失败(楼层 #${anchorFloor}):`, error); return false; }
 
-  const 原快照楼层 = [...meta.快照楼层], 原有同层快照 = 原快照楼层.includes(anchorFloor), 原清空层 = meta.清空层;
   meta.快照楼层 = [...meta.快照楼层.filter(floor => floor !== anchorFloor), anchorFloor].sort((a, b) => a - b);
   const limit = snapshotLimit(), 待删超限楼层: number[] = [];
   while (meta.快照楼层.length > limit) 待删超限楼层.push(meta.快照楼层.shift() as number);
   if (consumeClearLayer) meta.清空层 = 0;
 
   const meta有变化 = meta.快照楼层.join(',') !== 原快照楼层.join(',') || meta.清空层 !== 原清空层;
-  const 待存记忆 = Array.isArray(data.内置记忆) && data.内置记忆.length ? 合并内置记忆(data.内置记忆, [], anchorFloor, meta.清空层) : [];
-  const 记忆有变化 = !内置记忆等价(待存记忆, 读聊天内置记忆()), 档案池有新增 = Object.keys(新增档案池).length > 0;
+  const 已有记忆 = 读聊天内置记忆(), 待存记忆 = 合并内置记忆(data.内置记忆, 已有记忆, Math.max(anchorFloor, 读末层安全()), meta.清空层);
+  const 记忆有变化 = !内置记忆等价(待存记忆, 已有记忆), 档案池有新增 = Object.keys(新增档案池).length > 0;
   if ((meta有变化 || 记忆有变化 || 档案池有新增) && !saveMeta(meta, { ...(记忆有变化 ? { 同步内置记忆: 待存记忆 } : {}), ...(档案池有新增 ? { 合并历史档案池: 新增档案池 } : {}) })) {
     meta.快照楼层 = 原快照楼层; meta.清空层 = 原清空层;
-    if (!原有同层快照) 删楼层快照(anchorFloor);
+    if (原有同层快照 && 原楼层快照) try { useHost().vars.update(v => ((v[STORAGE_KEY] = 原楼层快照), v), { type: 'message', message_id: anchorFloor }); } catch { /* ignore */ }
+    else if (!原有同层快照) 删楼层快照(anchorFloor);
     console.error(`[剧情导演] 快照已写进楼层 #${anchorFloor}, 但索引或内置记忆没登记成功 —— 下次读回会跳过它`);
     return false;
   }
   for (const removed of 待删超限楼层) 删楼层快照(removed);
+  if (待删超限楼层.length) {
+    const 在用 = new Set<string>();
+    for (const fid of meta.快照楼层) {
+      const 引用 = 读楼层快照(fid)?.历史档案引用;
+      if (引用 && typeof 引用 === 'object') for (const ks of Object.values(引用)) if (Array.isArray(ks)) ks.forEach(k => typeof k === 'string' && 在用.add(k));
+    }
+    const 池 = 读历史档案池(), 精简: 历史档案池 = {};
+    let 有删 = false;
+    for (const [k, v] of Object.entries(池)) if (在用.has(k)) 精简[k] = v; else 有删 = true;
+    if (有删) try { useHost().vars.update(v => { if (Object.keys(精简).length) v[历史档案池键] = { 版本: 1, 条目: 精简 }; else delete v[历史档案池键]; return v; }, { type: 'chat' }); } catch { /* ignore */ }
+  }
   清理孤儿快照楼层(anchorFloor, meta.快照楼层);
+  读降级锁定 = false;
   console.info(`[剧情导演] 快照写入楼层 #${anchorFloor} (章回=${payload.章回 ? payload.章回.章号 : '无'}, 伏笔=${payload.伏笔.length}, 冲突=${payload.冲突.length}, 弧线=${payload.弧线.length}, 记忆=${待存记忆.length}条单份, 保留${meta.快照楼层.length}/${limit}份)`);
   return true;
 }
 
 export function saveData(data: 导演账本): boolean {
   try {
-    const 最新 = useHost().chat.lastMessageId(), 原锚点 = Number(data.锚点楼层 ?? -1);
+    const 原锚点 = Number(data.锚点楼层 ?? -1);
+    if (读降级锁定 && 原锚点 < 0) { console.warn('[剧情导演] 当前处于账本读取降级锁定状态，拒绝用未锚定账本覆盖磁盘'); return false; }
+    const 最新 = useHost().chat.lastMessageId();
     const 写 = (锚: number) => writeStateSnapshot(data, 锚, typeof data.处理到楼层 === 'number' ? data.处理到楼层 : 0, false);
     // 原锚点有效且楼层还在时写回原处，否则退回最新楼（避免 重新推进 / 删楼回退 后锚点漂移）
     const 楼层还在 = 楼层存在;
     const 原锚点有效 = 原锚点 >= 0 && 原锚点 <= 最新;
     if (原锚点有效 && 楼层还在(原锚点)) return 写(原锚点);
-    return 最新 !== 原锚点 ? 写(最新) : false;
+    if (最新 === 原锚点) return false;
+    const 落盘 = 写(最新);
+    if (落盘) data.锚点楼层 = 最新;
+    return 落盘;
   } catch (error) {
     console.error('[剧情导演] 保存账本失败:', error);
     toastError(`剧情导演: 保存失败 ${error instanceof Error ? error.message : String(error)}`, '剧情导演');
@@ -252,6 +276,8 @@ export function clearAllData(): number {
   if (fresh.清空层 > 0) 清理孤儿快照楼层(fresh.清空层, [], true);
   const 原纸条 = 读玩家纸条();
   if (原纸条.内容 || 原纸条.剩余轮数 > 0 || 原纸条.暂缓轮数 > 0) 写玩家纸条(空玩家纸条());
-  清空待合并内置记忆();
+  写书纲覆盖(空书纲覆盖());
+  清空待合并内置记忆(读当前聊天ID() || undefined);
+  读降级锁定 = false;
   return fresh.清空层;
 }

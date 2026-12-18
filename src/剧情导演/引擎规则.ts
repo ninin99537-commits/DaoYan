@@ -1,5 +1,4 @@
-import type { 导演账本, 本幕指令, 节拍, 伏笔, 知情核对条, 故事类型 } from './schema';
-import { 节拍列表, 接管轮数默认, 连续高阈值默认, 连续低阈值默认 } from './schema';
+import { 节拍列表, 接管轮数默认, 连续高阈值默认, 连续低阈值默认, type 导演账本, type 本幕指令, type 节拍, type 伏笔, type 知情核对条, type 故事类型 } from './schema';
 import { 高张力节拍, 是终态, 取该出手的对手, 收束预算场, 要留白 } from './字段表';
 import { 取兑现候选, 渲染兑现现场, 渲染前情 } from './证据链';
 
@@ -211,7 +210,7 @@ export function 构造本幕指令(参数: 构造参数): 构造结果 {
 
   const raw节拍 = 下一幕?.节拍;
   let 节拍: 节拍 = 节拍列表.includes(raw节拍) ? raw节拍 : '阴影';
-  const 导演有明确意图 = 规串(下一幕?.硬性要求).length > 0;
+  const 导演有明确意图 = 规串(下一幕?.硬性要求).length > 0 || 规串(下一幕?.伏笔现场).length > 0 || 规串(下一幕?.演法建议).length > 0;
   const 让位 = 结构规则优先 === false && 导演有明确意图;
   const 导演原拟 = 规串(raw节拍) || 节拍;
   const 留原节拍 = `；但导演本幕有明确要求，保留其节拍「${节拍}」`;
