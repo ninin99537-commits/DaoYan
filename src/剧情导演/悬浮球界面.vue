@@ -1046,8 +1046,8 @@ import { 重新推进, 中止导演推进 } from './update';
 import { remove本幕指令, renew本幕指令, sync编剧备忘, 平静前指令作废, 台上文本 } from './注入';
 import { 列出导演条目, 清空导演条目 } from './世界书落点';
 import { 使用面板机制 } from '../共用/面板机制';
-import { 解析名单 } from '../共用/世界书排除';
-import { 规范标签规则项, 校验标签规则 } from '../共用/楼层标签过滤';
+import { use名单草稿, 规范标签名单 } from '../共用/名单草稿';
+import { 校验标签规则 } from '../共用/楼层标签过滤';
 import { 伏笔状态列表, 冲突阶段列表, 弧线阶段列表, 偏离度列表, 记忆来源列表, 节拍列表, 类型列表, 裂缝阶段列表, 两难状态列表, 倒计时状态列表, 错位状态列表, 因果债状态列表, 暴露阶段列表, 诱惑状态列表, 局势退路状态列表, 势位状态列表, type 死亡抉择, type 判据, type 伏笔, type 证据引用, type 章义务, type 裂缝阶段, type 两难状态, type 倒计时状态, type 错位状态, type 因果债状态, type 暴露阶段, type 诱惑状态, type 局势退路状态, type 势位状态 } from './schema';
 import { 解析记忆接口配置, 读记忆运行状态, 重置记忆失败状态, 中止内置记忆压缩, 手动补压区间内置记忆, 停止手动补压, type 记忆运行状态, type 补压进度 } from './导演记忆';
 import { 读向量运行状态, 重置向量失败状态, 读向量缓存条数, 清空向量缓存, type 向量运行状态 } from './记忆向量';
@@ -2021,19 +2021,16 @@ const 冷启动提示 = computed(() => {
 });
 const 冷启动中 = computed(() => 状态条.value.级别 === 'cold' || (状态条.value.级别 === 'stop' && !账本.value.章回 && !账本.value.当前指令));
 const 控制台文本 = computed(() => consoleStore.lines.map(l => `[${new Date(l.time).toLocaleTimeString()}] ${l.type} ${l.text}`).join('\n'));
-const 标签列表文本 = computed({
-  get: () => (设置.value.标签.列表 ?? []).join('\n'),
-  set: v => {
-    设置.value.标签.列表 = 解析名单(String(v ?? '')).map(规范标签规则项).filter(Boolean);
-  },
-});
+const 标签列表文本 = use名单草稿(
+  () => 设置.value.标签.列表,
+  v => { 设置.value.标签.列表 = v; },
+  规范标签名单,
+);
 const 标签正则错误 = computed(() => 校验标签规则(设置.value.标签?.列表));
-const 世界书排除文本 = computed({
-  get: () => (设置.value.导演.世界书排除 ?? []).join('\n'),
-  set: v => {
-    设置.value.导演.世界书排除 = 解析名单(String(v ?? ''));
-  },
-});
+const 世界书排除文本 = use名单草稿(
+  () => 设置.value.导演.世界书排除,
+  v => { 设置.value.导演.世界书排除 = v; },
+);
 
 watch(死亡待决, v => {
   if (v) panelOpen.value = true;

@@ -16,7 +16,7 @@ import { createTextFilter } from '../共用/楼层标签过滤';
 import { 重置求值缓存 } from '../共用/条目求值';
 import './悬浮球界面';
 
-export const 构建标记 = 'daoyan-2026-12-18-0beb6853-全面审计修复';
+export const 构建标记 = 'daoyan-2026-12-21-bcebb18f-名单草稿抽出共用';
 
 setActivePinia(pinia);
 captureConsole();
