@@ -2,7 +2,7 @@
 import { chatCompletion, maskBaseUrl, 诊断接口配置 } from './api';
 import { getSettings } from './settings';
 import { useDeathStore, useDebugStore, useStateStore, useUpdatingStore } from './state';
-import { loadData, discardSnapshotAt, 保存推进结果 } from './快照';
+import { loadData, 读取楼层之前账本, 楼层快照为手改, discardSnapshotAt, 保存推进结果 } from './快照';
 import { 合并内置记忆, 读取待合并内置记忆, 移除已合并内置记忆, 触发异步内置记忆压缩 } from './导演记忆';
 import {
   读离线状态, 记推进失败, 清推进失败, 熔断阈值, 熔断可放行,
@@ -187,6 +187,14 @@ export async function updateDirector(force = false, 来源 = '消息'): Promise<
       if (force) toastWarning('剧情导演: 已剧终——如需继续, 请先在面板点「清除已剧终」', '剧情导演');
       else console.info('[剧情导演] 已剧终, 自动路径整体跳过(不调引擎、不注入)');
       return;
+    }
+    const 目标AI楼 = 最新AI回复楼层(useHost());
+    if (force && 目标AI楼 >= 0 && (Number(data.处理到楼层) || 0) >= 目标AI楼 && !楼层快照为手改(目标AI楼)) {
+      const 上一楼 = 读取楼层之前账本(目标AI楼);
+      if (上一楼) {
+        data = 上一楼;
+        console.info(`[剧情导演] 同楼层手动重推 #${目标AI楼}：已回读上一楼账本快照 #${上一楼.锚点楼层} 作为本轮基线`);
+      }
     }
     const startLast = Math.max(0, useHost().chat.lastMessageId());
     const clearFloor = Number(data.清空层) || 0;
